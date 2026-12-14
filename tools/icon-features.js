@@ -11,7 +11,7 @@
 //      type is listed, "defaultBody".
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { composeIcon, iconColors } from './icon-art.js';
+import { composeIcon, iconColors, BODIES, FEATURES } from './icon-art.js';
 
 const FILE = 'icon-features.json';
 export const ICON_FEATURES_PATH = fileURLToPath(new URL('../public/data/icon-features.json', import.meta.url));
@@ -29,15 +29,37 @@ const isObject = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const NAME = /^[a-z][a-z0-9-]*$/;
 const PART = /^[a-z]+$/;
 
+// The top-level keys the file may have. "about" is a free-text note for the owner.
+export const ICON_FEATURES_KEYS = ['about', 'features', 'bodies', 'defaultBody', 'typeBodies', 'parts'];
+
+// Marks an SVG as a name-based icon, so `npm run icons -- --force` knows not to replace it
+// with a placeholder. Added to the <svg> tag by nameIconSVG.
+export const NAME_ICON_MARK = 'data-icon="names"';
+
 // Returns a list of plain-language mistakes (empty when the file is fine).
 // typeIds (optional) is the list of type ids from types.json, to check "typeBodies".
-export function validateIconFeatures(cfg, typeIds = null) {
+// drawings lists the bodies and features tools/icon-art.js can draw; every body and feature in
+// the file must be one of them.
+export function validateIconFeatures(cfg, typeIds = null, drawings = { bodies: BODIES, features: FEATURES }) {
   const errors = [];
   if (!isObject(cfg)) return [`${FILE}: the file must be an object with "features", "bodies" and "parts"`];
+  for (const key of Object.keys(cfg)) {
+    if (!ICON_FEATURES_KEYS.includes(key)) {
+      errors.push(`${FILE}: unknown key "${key}" at the top of the file (allowed keys: ${ICON_FEATURES_KEYS.join(', ')})`);
+    }
+  }
   for (const key of ['features', 'bodies', 'parts']) {
     if (!isObject(cfg[key])) errors.push(`${FILE}: "${key}" is missing or is not a { "name": ... } list`);
   }
+  if (cfg.about !== undefined && typeof cfg.about !== 'string') errors.push(`${FILE}: "about" must be text in quotes`);
   if (errors.length) return errors;
+
+  for (const name of Object.keys(cfg.features)) {
+    if (!drawings.features.includes(name)) errors.push(`${FILE}: feature '${name}' has no drawing in tools/icon-art.js`);
+  }
+  for (const name of Object.keys(cfg.bodies)) {
+    if (!drawings.bodies.includes(name)) errors.push(`${FILE}: body '${name}' has no drawing in tools/icon-art.js`);
+  }
 
   for (const [section, label] of [['features', 'feature'], ['bodies', 'body']]) {
     for (const [name, meaning] of Object.entries(cfg[section])) {
@@ -167,5 +189,9 @@ export function nameIconTargets(creatures, { from = 1, to = creatures.length, ke
 export function nameIconSVG(data, cfg, creature, size = 100) {
   const { features, body } = iconRecipe(cfg, creature);
   const colors = iconColors(creature.types.map((t) => data.typeById[t].color));
-  return composeIcon({ name: creature.name, body, features, colors, size });
+  return composeIcon({ name: creature.name, body, features, colors, size }).replace(/^<svg /, `<svg ${NAME_ICON_MARK} `);
 }
+
+// True when an icon file's text is a name-based icon (made by --names).
+export const isNameIcon = (text) => typeof text === 'string' && text.startsWith('<svg ') &&
+  text.slice(0, text.indexOf('>')).includes(NAME_ICON_MARK);

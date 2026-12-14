@@ -142,6 +142,11 @@ Each creature's picture is a file in `public/icons/`, named after the creature's
 - Draw the creature facing left. The game mirrors it for the player's side of the battle.
 - When you add a new creature, run `npm run icons` to create a placeholder picture for it. That
   command never overwrites an existing file.
+- `npm run icons -- --force` redraws every placeholder picture. It does not replace pictures
+  drawn from names (see below): it leaves a file alone when its `<svg>` tag has
+  `data-icon="names"` (every picture made by `--names` has it) or when the file is exactly the
+  creature's name-based picture. It does replace any other picture, so protect hand-drawn art
+  with `KEEP`.
 - To protect a picture from every icon command, add the creature's `id` on its own line in
   `public/icons/KEEP` (lines starting with `#` are comments).
 
@@ -177,14 +182,22 @@ Commands:
 
 - `npm run icons -- --names --dry-run` shows what every icon would be made of, and writes nothing.
 - `npm run icons -- --names --from 1 --to 50` redraws creatures 1 to 50 (their order in
-  creatures.json). Leave out `--from`/`--to` to redraw all of them.
+  creatures.json). `--from=1 --to=50` works too. Leave out `--from`/`--to` to redraw all of them.
+
+`--from`, `--to` and `--dry-run` only work with `--names`, and `--force` cannot be combined with
+`--names`. A misspelt or unknown option, or a number that is missing or out of range, stops the
+command with a message before anything is written. Every picture is drawn before any file is
+written, so a problem never leaves half of the pictures redrawn.
 
 `--names` replaces the existing pictures of the creatures in range, except creatures with their
 own `icon` field and those listed in `public/icons/KEEP`. Pictures of creatures that are no longer
 in creatures.json are never touched. If a creature in range matches no part with a feature, the
 command lists it and writes nothing; add a part of its name to `parts` and run it again.
 Mistakes in the file are reported in plain words, for example
-`icon-features.json: unknown feature 'wings2' for name part 'gossa'`.
+`icon-features.json: unknown feature 'wings2' for name part 'gossa'`. The file may only have the
+keys `about` (a note for you), `features`, `bodies`, `defaultBody`, `typeBodies` and `parts`, and
+every feature and body it lists needs a drawing in `tools/icon-art.js`
+(`icon-features.json: feature 'sparkles' has no drawing in tools/icon-art.js`).
 
 ## champion.json
 

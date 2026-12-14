@@ -65,14 +65,38 @@ export function iconColors(typeColors) {
 // very few details, so a creature still reads at 48px.
 
 const INK = '#1c1c28';
-const FLAME = '#ff8a1c';
+// Flames are red with a yellow and white heart, so they stand out on orange fire-type bodies too.
+const FLAME = '#e0301e';
 const FLAME_CORE = '#ffd84a';
+const FLAME_HEART = '#fffbe6';
 const GOLD = '#f2c94c';
 const GOLD_DARK = '#d99a1e';
 const IVORY = '#fff6dc';
 const LEAF = '#4caf50';
 const PETAL = '#ff7eb6';
 const GAUZE = '#e4f6ff';
+const STING = '#2b2b3a';
+
+// Distance between two #rrggbb colours (plain RGB, enough to tell "close" from "clearly different").
+function colourDist(a, b) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]);
+}
+// The candidate farthest from every colour in avoid (ties go to the earlier candidate).
+function pick(candidates, avoid) {
+  let best = candidates[0], bestD = -1;
+  for (const cand of candidates) {
+    const d = Math.min(...avoid.map((a) => colourDist(cand, a)));
+    if (d > bestD) { best = cand; bestD = d; }
+  }
+  return best;
+}
+// Crest colour: the second type's colour when it differs clearly from the body, otherwise a bold
+// contrasting colour (single-type creatures would get a darkened body colour that blends in).
+const crestColour = (c) => (colourDist(c.accent, c.main) > 90 ? c.accent : pick(['#e53935', '#2f6fdb', GOLD, '#8e44ad'], [c.main]));
+// Mane colour: a dark shaggy ring that differs from both the body and the crest.
+const maneColour = (c) => pick(['#7a3e12', '#3b2a5c', '#1f4d3a', '#c0392b'], [c.main, c.light, crestColour(c)]);
 
 // A stroke attribute set for a single outlined shape.
 const ol = (w = 2.5) => `stroke="${INK}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round"`;
@@ -186,8 +210,9 @@ function flamePath(x, y, h, w, lean) {
   const r = w / 2;
   return P`M${x + lean} ${y - h} Q${x - w * 0.8} ${y - h * 0.45} ${x - r} ${y - r} A${r} ${r} 0 0 0 ${x + r} ${y - r} Q${x + w * 0.8} ${y - h * 0.45} ${x + lean} ${y - h} Z`;
 }
-const flame = (x, y, h, w, lean = 3) => `<path d="${flamePath(x, y, h, w, lean)}" fill="${FLAME}" ${ol()}/>` +
-  `<path d="${flamePath(x, y - 1, h * 0.55, w * 0.5, lean * 0.6)}" fill="${FLAME_CORE}"/>`;
+const flame = (x, y, h, w, lean = 3) => `<path d="${flamePath(x, y, h, w, lean)}" fill="${FLAME}" ${ol(3)}/>` +
+  `<path d="${flamePath(x, y - 1, h * 0.7, w * 0.64, lean * 0.6)}" fill="${FLAME_CORE}"/>` +
+  `<path d="${flamePath(x, y - 2, h * 0.36, w * 0.3, lean * 0.3)}" fill="${FLAME_HEART}"/>`;
 
 // Head-top points can sit close to the top edge; features that grow upward start no higher than this.
 const topOf = (a, min = 22) => ({ x: a.top.x, y: Math.max(a.top.y, min) });
@@ -195,7 +220,9 @@ const topOf = (a, min = 22) => ({ x: a.top.x, y: Math.max(a.top.y, min) });
 const FEATURE_ART = {
   embers: (c, a) => {
     const t = topOf(a);
-    return { back: flame(t.x - 2, t.y + 7, 20, 13) + flame(a.back.x - 2, a.back.y + 8, 22, 14) + flame(a.back.x + 12, a.back.y + 10, 16, 11), front: '' };
+    // The head tuft stays behind (it would cover the eye); the back flames sit in front of the body
+    // so their whole outline shows even when the body is fire-coloured.
+    return { back: flame(t.x - 2, t.y + 7, 21, 14), front: flame(a.back.x - 2, a.back.y + 6, 23, 15) + flame(a.back.x + 12, a.back.y + 9, 17, 12) };
   },
   flametail: (c, a) => {
     const tx = Math.min(a.tail.x + 2, 84), ty = a.tail.y - 14;
@@ -210,10 +237,10 @@ const FEATURE_ART = {
     const { x, y, r } = a.head;
     for (let i = 0; i < 18; i++) {
       const ang = (i / 18) * Math.PI * 2;
-      const rr = i % 2 ? r + 3 : r + 11;
+      const rr = i % 2 ? r + 4 : r + 12;
       pts.push(`${n(x + 3 + Math.cos(ang) * rr)},${n(y + Math.sin(ang) * rr)}`);
     }
-    return { back: `<polygon points="${pts.join(' ')}" fill="${c.accent}" ${ol(3)}/>`, front: '' };
+    return { back: `<polygon points="${pts.join(' ')}" fill="${maneColour(c)}" ${ol(3)}/>`, front: '' };
   },
   bud: (c, a) => {
     const { x, y } = a.back;
@@ -266,7 +293,7 @@ const FEATURE_ART = {
   crest: (c, a) => {
     const t = topOf(a);
     const x = t.x, y = t.y + 5;
-    const plume = (dx, dy, fat) => path(P`M${x - 3} ${y} Q${x + dx * 0.3 - fat} ${y + dy * 0.7} ${x + dx} ${y + dy} Q${x + dx * 0.6 + fat} ${y + dy * 0.4} ${x + 3} ${y} Z`, c.accent);
+    const plume = (dx, dy, fat) => path(P`M${x - 3} ${y} Q${x + dx * 0.3 - fat} ${y + dy * 0.7} ${x + dx} ${y + dy} Q${x + dx * 0.6 + fat} ${y + dy * 0.4} ${x + 3} ${y} Z`, crestColour(c));
     return { back: silhouette([plume(28, -4, 6), plume(23, -16, 6), plume(8, -22, 6)], 5), front: '' };
   },
   wings: (c, a) => {
@@ -302,21 +329,24 @@ const FEATURE_ART = {
       front: '',
     };
   },
+  // A big dark spike pointing down and back from the rear end, clear of the body outline.
   stinger: (c, a) => {
-    const tip = Math.min(a.tail.x + 12, 96), y = a.tail.y;
+    const bx = Math.min(a.tail.x, 90), by = a.tail.y;
+    const tx = Math.min(bx + 7, 96), ty = Math.min(by + 30, 94);
     return {
       back: '',
-      front: `<path d="${P`M${tip - 20} ${y - 8} L${tip} ${y + 1} L${tip - 20} ${y + 9} Z`}" fill="#3a3a4a" ${ol()}/>` +
-        `<path d="${P`M${tip - 16} ${y - 2} L${tip - 5} ${y + 1}`}" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity=".7"/>`,
+      front: `<path d="${P`M${bx - 14} ${by + 2} L${tx} ${ty} L${bx + 1} ${by - 6} Z`}" fill="${STING}" ${ol(3)}/>` +
+        `<path d="${P`M${bx - 5} ${by + 2} L${tx - 2} ${ty - 6}`}" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" opacity=".75"/>`,
     };
   },
   beak: (c, a) => {
     const { x, y } = a.mouth;
-    const tip = Math.max(x - 13, 3);
+    // Long, deep and hooked so it reads as a beak at 48px.
+    const tip = Math.max(x - 19, 3);
     return {
       back: '',
-      front: `<path d="${P`M${x + 6} ${y + 1} L${tip + 5} ${y + 2} L${x + 6} ${y + 7} Z`}" fill="${GOLD_DARK}" ${ol()}/>` +
-        `<path d="${P`M${x + 7} ${y - 8} Q${x - 2} ${y - 6} ${tip} ${y} L${x + 7} ${y + 2} Z`}" fill="${GOLD}" ${ol()}/>`,
+      front: `<path d="${P`M${x + 8} ${y + 1} L${tip + 7} ${y + 3} L${x + 8} ${y + 10} Z`}" fill="${GOLD_DARK}" ${ol(3)}/>` +
+        `<path d="${P`M${x + 9} ${y - 10} Q${x - 4} ${y - 9} ${tip} ${y + 1} Q${tip + 2} ${y + 5} ${tip + 4} ${y + 4} L${x + 9} ${y + 2} Z`}" fill="${GOLD}" ${ol(3)}/>`,
     };
   },
   fangs: (c, a) => {
