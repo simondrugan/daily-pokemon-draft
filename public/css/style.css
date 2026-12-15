@@ -177,7 +177,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
 .fallback-note { margin: 0; font-size: .9rem; }
 .fallback-btn { display: grid; gap: .1rem; text-align: left; }
 .fallback-btn span { font-size: .78rem; font-weight: 500; }
-.f-sprite.desperate .sprite { filter: drop-shadow(0 0 10px var(--bad)) saturate(1.6); }
+.f-sprite.desperate .sprite { animation: desperate-glow .6s ease-out; }
+@keyframes desperate-glow { 40% { filter: drop-shadow(0 0 12px var(--bad)) saturate(1.6); } }
 .eff { font-size: .75rem; font-weight: 700; }
 small.eff-strong, .eff-strong-t { color: var(--good); }
 small.eff-weak, .eff-weak-t { color: var(--bad); }
