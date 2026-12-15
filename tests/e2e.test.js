@@ -19,14 +19,13 @@ const data = buildData(readRaw());
 const TURN_LIMIT = 500;
 
 // Event types that act() in public/js/app.js plays back (its if/else chain on `e.t`).
-// 'stages' and 'move' update app.view for the creature details panel (ticket #3).
-const PLAYED_EVENTS = new Set(['msg', 'hp', 'status', 'faint', 'switch', 'anim', 'stages', 'move']);
+// 'stages' and 'move' update app.view for the creature details panel (ticket #3); 'move' also
+// updates the PP shown on the move buttons, and 'fallback' flashes the attacker (ticket #2).
+const PLAYED_EVENTS = new Set(['msg', 'hp', 'status', 'faint', 'switch', 'anim', 'stages', 'move', 'fallback']);
 // Event types the engine emits that act() in public/js/app.js deliberately has no branch for:
 // the end of the battle is read from state.phase/state.winner rather than from 'over'.
-// 'fallback' (ticket #2, the attack used when every move is out of PP) has no branch in act()
-// yet; its messages, 'anim' and 'hp' events are played as usual. Move it to PLAYED_EVENTS once
-// app.js handles it. Anything else is unknown and fails.
-const UNPLAYED_EVENTS = new Set(['over', 'fallback']);
+// Anything else is unknown and fails.
+const UNPLAYED_EVENTS = new Set(['over']);
 
 const SEEDS = [
   0, 1, 2, 3, 7, 42, 99, 123, 777, 1000, 2024, 4242, 31337, 65535, 99991,

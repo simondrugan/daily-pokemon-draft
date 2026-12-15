@@ -1,7 +1,7 @@
 // User interface: home, draft, battle and result screens.
 import { loadData, effectiveness, describeMove, isAttack, STATS } from './data.js';
 import { generateDraft, dailySeed, todayString, teamCoverage, defensiveProfile } from './draft.js';
-import { createBattle, runTurn, forceSwitch, activeOf, living } from './engine.js';
+import { createBattle, runTurn, forceSwitch, activeOf, living, outOfMoves } from './engine.js';
 import { chooseAction, chooseSwitch } from './ai.js';
 import { iconHTML } from './sprite.js';
 import { hashString } from './rng.js';
@@ -67,12 +67,20 @@ const effLabel = (m) => (m === 0 ? 'No effect' : m > 1 ? 'Super effective' : m <
 const powerText = (m) => (m.power > 0 ? m.power : '—');
 const effClass = (m) => (m === 0 ? 'eff-none' : m > 1 ? 'eff-strong' : m < 1 ? 'eff-weak' : 'eff-neutral');
 
-function moveRow(id) {
+// ppLeft is given in battle (uses left this battle); otherwise the row shows the move's full PP.
+function moveRow(id, ppLeft = null) {
   const m = data.moveById[id];
   const nums = m.category === 'status' ? 'Status' : `${m.category === 'physical' ? 'Physical' : 'Special'} · ${powerText(m)} power`;
   const acc = m.accuracy == null ? 'never misses' : `${m.accuracy}% accuracy`;
+  const uses = ppLeft == null ? `${m.pp} PP` : `PP ${ppLeft}/${m.pp}`;
   const extra = describeMove(m);
-  return `<li class="move-row">${typeBadge(m.type)}<div><strong>${m.name}</strong><small>${nums} · ${acc}${extra ? ' · ' + extra : ''}</small></div></li>`;
+  return `<li class="move-row">${typeBadge(m.type)}<div><strong>${m.name}</strong><small>${uses} · ${nums} · ${acc}${extra ? ' · ' + extra : ''}</small></div></li>`;
+}
+
+// PP text for a move button: "PP 3/5", coloured when running low or empty.
+function ppHTML(left, max) {
+  const cls = left <= 0 ? 'pp-empty' : left <= Math.max(1, Math.floor(max / 4)) ? 'pp-low' : '';
+  return `<span class="pp ${cls}">PP ${left}/${max}</span>`;
 }
 
 function profileHTML(types) {
@@ -90,7 +98,7 @@ function creatureCard(slot, { button = '', compact = false } = {}) {
   return `<article class="card ${compact ? 'compact' : ''}">
     <div class="card-head">${iconHTML(c, compact ? 56 : 88)}<div><h3>${c.name}</h3><div>${typeBadges(c.types)}</div></div></div>
     ${compact ? '' : statBars(c.stats)}
-    <ul class="moves">${slot.moves.map(moveRow).join('')}</ul>
+    <ul class="moves">${slot.moves.map((id) => moveRow(id)).join('')}</ul>
     ${compact ? '' : `<div class="profile">${profileHTML(c.types)}</div>`}
     ${button}
   </article>`;
@@ -141,6 +149,7 @@ const helpHTML = () => `<h2>How to play</h2>
     <li><b>Draft.</b> Over ${data.settings.draft.rounds} rounds you're shown ${data.settings.draft.optionsPerRound} creatures, each with a randomly rolled set of moves. Pick one per round.</li>
     <li><b>Balance your team.</b> The coverage panel shows which attack types your team is weak to and which types you can hit hard. Check the champion's team before you pick.</li>
     <li><b>Battle.</b> Each turn choose a move or switch creature. Faster creatures act first. Attacks that match the user's type do extra damage.</li>
+    <li><b>Watch your PP.</b> Each move can only be used a limited number of times per battle, shown as PP on its button. When every move of a creature is used up, it can only use <b>Desperate Strike</b>: a weak attack that always hits but also hurts the user.</li>
     <li><b>Check a creature.</b> In battle, tap your creature or the foe to see its types, weaknesses, stat changes and moves.</li>
     <li><b>Win</b> by knocking out all of ${data.champion.name}'s creatures.</li>
   </ol>
@@ -289,7 +298,10 @@ function startBattle() {
     team: app.battle.sides[side].team.map((f) => ({
       id: f.id, name: f.name, types: [...f.types], maxHp: f.maxHp,
       moves: side === 'player' ? [...f.moves] : null,
+      maxPp: side === 'player' ? [...f.maxPp] : null,
     })),
+    // PP left per creature and move slot; only tracked for the player's own creatures.
+    pp: side === 'player' ? app.battle.sides[side].team.map((f) => [...f.pp]) : null,
     hp: app.battle.sides[side].team.map((f) => f.hp),
     status: app.battle.sides[side].team.map(() => null),
     stages: app.battle.sides[side].team.map(() => ({ ...ZERO_STAGES })),
@@ -399,7 +411,7 @@ function detailsHTML(side) {
   const owner = side === 'player' ? 'Your creature' : `${data.champion.name}'s creature`;
   const moves = side === 'player' ? f.moves : [...v.seen[i]];
   const moveList = moves.length
-    ? `<ul class="moves">${moves.map(moveRow).join('')}</ul>`
+    ? `<ul class="moves">${moves.map((id, slot) => moveRow(id, side === 'player' ? v.pp[i][slot] : null)).join('')}</ul>`
     : '<p class="muted small">No moves seen yet.</p>';
   return `<div class="details">
     <div class="card-head">${iconHTML(c, 72)}<div><p class="muted small details-owner">${owner}</p><h2>${f.name}</h2><div>${typeBadges(f.types)}</div></div></div>
@@ -454,17 +466,33 @@ function renderControls() {
     if (!forced) $('#back').onclick = () => { app.showSwitch = false; renderControls(); };
     return;
   }
+  // PP shown is the played-back view's, which matches the engine once playback has finished.
+  const pv = app.view.player;
+  const ppLeft = pv.pp[pv.active];
+  const ppMax = pv.team[pv.active].maxPp;
   const moves = me.moves.map((id, i) => {
     const m = data.moveById[id];
+    const empty = ppLeft[i] <= 0;
     const eff = effectiveness(data, m.type, foe.types);
-    const hint = app.hints && isAttack(m) ? `<small class="eff ${effClass(eff)}">${effLabel(eff)}</small>` : '';
+    const hint = app.hints && isAttack(m) && !empty ? `<small class="eff ${effClass(eff)}">${effLabel(eff)}</small>` : '';
     const info = m.category === 'status' ? 'Status' : `${powerText(m)} pow`;
-    return `<button class="move-btn" data-i="${i}" style="--c:${data.typeById[m.type].color}" title="${describeMove(m)}">
-      <b>${m.name}</b><span>${data.typeById[m.type].name} · ${info}${m.accuracy != null && m.accuracy < 100 ? ` · ${m.accuracy}%` : ''}</span>${hint}</button>`;
+    const label = `${m.name}, ${data.typeById[m.type].name}, ${empty ? 'no PP left' : `${ppLeft[i]} of ${ppMax[i]} PP left`}`;
+    return `<button class="move-btn${empty ? ' empty' : ''}" data-i="${i}" style="--c:${data.typeById[m.type].color}" title="${empty ? 'No PP left: this move is used up for the rest of the battle.' : describeMove(m)}" aria-label="${label}" ${empty ? 'disabled' : ''}>
+      <span class="move-top"><b>${m.name}</b>${ppHTML(ppLeft[i], ppMax[i])}</span><span class="move-info">${data.typeById[m.type].name} · ${info}${m.accuracy != null && m.accuracy < 100 ? ` · ${m.accuracy}%` : ''}</span>${empty ? '<small class="eff pp-empty">Used up</small>' : hint}</button>`;
   }).join('');
+  let fallback = '';
+  if (outOfMoves(me)) {
+    const set = data.settings.battle;
+    const hurt = set.fallbackSelfDamagePercent > 0 ? ` · costs ${me.name} ${set.fallbackSelfDamagePercent}% of its max HP` : '';
+    fallback = `<div class="fallback" role="group" aria-labelledby="fallback-note">
+      <p id="fallback-note" class="fallback-note">${me.name} has used up every move. Switch to another creature, or:</p>
+      <button class="primary fallback-btn" id="fallback"><b>Desperate Strike</b><span>Always hits · ${set.fallbackPower} pow${hurt}</span></button>
+    </div>`;
+  }
   const canSwitch = living(b, 'player').length > 1;
-  el.innerHTML = `<div class="move-grid">${moves}</div><button id="switch" ${canSwitch ? '' : 'disabled'}>Switch creature</button>`;
+  el.innerHTML = `${fallback}<div class="move-grid">${moves}</div><button id="switch" ${canSwitch ? '' : 'disabled'}>Switch creature</button>`;
   el.querySelectorAll('.move-btn').forEach((btn) => (btn.onclick = () => takeTurn({ type: 'move', index: +btn.dataset.i })));
+  if (fallback) $('#fallback').onclick = () => takeTurn({ type: 'fallback' });
   $('#switch').onclick = () => { app.showSwitch = true; renderControls(); };
 }
 
@@ -503,7 +531,14 @@ async function act(fn) {
     } else if (e.t === 'stages') {
       app.view[e.side].stages[e.idx] = { ...e.stages };
     } else if (e.t === 'move') {
-      app.view[e.side].seen[e.idx].add(e.move);
+      const v = app.view[e.side];
+      v.seen[e.idx].add(e.move);
+      if (v.pp) v.pp[e.idx][e.slot] = e.pp;
+    } else if (e.t === 'fallback' && ms) {
+      // Desperate Strike uses no PP and is not one of the creature's moves, so there is nothing
+      // to record. Flash the attacker red; the 'anim' event that follows plays the usual lunge.
+      const sp = $(`#f-${e.side} .f-sprite`);
+      if (sp) { sp.classList.remove('desperate'); void sp.offsetWidth; sp.classList.add('desperate'); }
     } else if (e.t === 'switch') {
       // Same as doSwitch in engine.js: the creature leaving loses its stat changes.
       const v = app.view[e.side];
