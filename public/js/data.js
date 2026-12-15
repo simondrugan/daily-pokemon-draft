@@ -143,6 +143,7 @@ export function validate(raw) {
     if (['physical', 'special'].includes(m.category) && !('power' in m)) errors.push(`${at} is an attack but has no "power" (use null if its damage works differently)`);
     if (m.power != null && !(typeof m.power === 'number' && m.power >= 0)) errors.push(`${at} power must be a number of 0 or more, or null for no damage`);
     if (m.accuracy != null && !(m.accuracy > 0 && m.accuracy <= 100)) errors.push(`${at} accuracy must be 1-100 or null`);
+    if (!(Number.isInteger(m.pp) && m.pp >= 1)) errors.push(`${at} pp must be a whole number of 1 or more (how many times it can be used in one battle)`);
     for (const e of m.effects || []) {
       if (!EFFECT_TYPES.includes(e.type) && !UNSUPPORTED.effects.includes(e.type)) errors.push(`${at} has unknown effect type "${e.type}"`);
       if (e.type === 'status' && !STATUSES.includes(e.status) && !UNSUPPORTED.statuses.includes(e.status)) errors.push(`${at} has unknown status "${e.status}"`);
@@ -175,6 +176,14 @@ export function validate(raw) {
     errors.push('settings.json: draft.rounds, draft.optionsPerRound and draft.movesPerCreature must be positive');
   } else if (draftable < draft.rounds * draft.optionsPerRound) {
     errors.push(`settings.json: the draft needs ${draft.rounds * draft.optionsPerRound} creatures with at least one attack, but creatures.json only has ${draftable}`);
+  }
+  const battle = raw.settings.battle || {};
+  const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+  if (!(isNum(battle.fallbackPower) && battle.fallbackPower > 0)) {
+    errors.push('settings.json: battle.fallbackPower must be a number above 0 (the power of the attack used when every move is out of PP)');
+  }
+  if (!(isNum(battle.fallbackSelfDamagePercent) && battle.fallbackSelfDamagePercent >= 0 && battle.fallbackSelfDamagePercent <= 100)) {
+    errors.push('settings.json: battle.fallbackSelfDamagePercent must be a number from 0 to 100 (the share of its max HP a creature loses when it uses the fallback attack)');
   }
   for (const [status, list] of Object.entries(raw.settings.statusImmunity || {})) {
     if (!STATUSES.includes(status)) errors.push(`settings.json: statusImmunity has unknown status "${status}"`);

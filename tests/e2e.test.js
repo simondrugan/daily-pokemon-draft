@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readRaw } from './helpers.js';
 import { buildData, STATS } from '../public/js/data.js';
 import { generateDraft, dailySeed } from '../public/js/draft.js';
-import { createBattle, runTurn, forceSwitch, activeOf, living, calcDamage } from '../public/js/engine.js';
+import { createBattle, runTurn, forceSwitch, activeOf, living, calcDamage, usableMoves } from '../public/js/engine.js';
 import { chooseAction, chooseSwitch } from '../public/js/ai.js';
 import { makeRng, hashString } from '../public/js/rng.js';
 
@@ -23,8 +23,10 @@ const TURN_LIMIT = 500;
 const PLAYED_EVENTS = new Set(['msg', 'hp', 'status', 'faint', 'switch', 'anim', 'stages', 'move']);
 // Event types the engine emits that act() in public/js/app.js deliberately has no branch for:
 // the end of the battle is read from state.phase/state.winner rather than from 'over'.
-// Anything else is unknown and fails.
-const UNPLAYED_EVENTS = new Set(['over']);
+// 'fallback' (ticket #2, the attack used when every move is out of PP) has no branch in act()
+// yet; its messages, 'anim' and 'hp' events are played as usual. Move it to PLAYED_EVENTS once
+// app.js handles it. Anything else is unknown and fails.
+const UNPLAYED_EVENTS = new Set(['over', 'fallback']);
 
 const SEEDS = [
   0, 1, 2, 3, 7, 42, 99, 123, 777, 1000, 2024, 4242, 31337, 65535, 99991,
@@ -53,8 +55,9 @@ function draftTeam(seed, strategy, rng) {
 function bestDamageMove(state) {
   const me = activeOf(state, 'player');
   const foe = activeOf(state, 'foe');
-  let best = 0, bestDmg = -1;
+  let best = -1, bestDmg = -1;
   me.moves.forEach((id, i) => {
+    if (me.pp[i] <= 0) return; // a move with no PP left cannot be chosen
     // Fixed crit/roll so this draws no numbers from the battle rng.
     const { damage } = calcDamage(state, me, foe, data.moveById[id], { crit: false, roll: 1 });
     if (damage > bestDmg) { bestDmg = damage; best = i; }
@@ -65,7 +68,10 @@ function bestDamageMove(state) {
 function playerAction(state, policy, rng) {
   const bench = living(state, 'player').filter((i) => i !== state.sides.player.active);
   if (bench.length && rng.chance(8)) return { type: 'switch', index: rng.pick(bench) };
-  const index = policy === 'best' ? bestDamageMove(state) : rng.int(activeOf(state, 'player').moves.length);
+  // Like the move buttons in app.js: only moves with PP left; the fallback attack once all are empty.
+  const usable = usableMoves(activeOf(state, 'player'));
+  if (!usable.length) return { type: 'fallback' };
+  const index = policy === 'best' ? bestDamageMove(state) : rng.pick(usable);
   return { type: 'move', index };
 }
 
@@ -92,6 +98,8 @@ function checkEvents(events, where, state) {
       assert.ok(['player', 'foe'].includes(e.side), `${where}: move event side ${e.side}`);
       const f = state.sides[e.side].team[e.idx];
       assert.ok(f && f.moves.includes(e.move), `${where}: ${e.side} creature ${e.idx} does not know move "${e.move}"`);
+      assert.equal(f.moves[e.slot], e.move, `${where}: move event slot ${e.slot} does not hold "${e.move}"`);
+      assert.equal(e.pp, f.pp[e.slot], `${where}: move event pp ${e.pp} is not the PP left`);
     }
   }
 }

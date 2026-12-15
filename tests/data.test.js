@@ -56,7 +56,7 @@ test('validation reports mistakes in plain language', () => {
 test('validation accepts every not-yet-supported name but still rejects made-up ones', () => {
   const withEffects = (effects) => {
     const raw = readFixtureRaw();
-    raw.moves.moves.push({ id: 'probe', name: 'Probe', type: 'normal', category: 'status', power: 0, accuracy: null, effects });
+    raw.moves.moves.push({ id: 'probe', name: 'Probe', type: 'normal', category: 'status', power: 0, accuracy: null, pp: 10, effects });
     return validate(raw);
   };
   for (const type of UNSUPPORTED.effects) assert.deepEqual(withEffects([{ type }]), [], `effect "${type}"`);
@@ -157,4 +157,48 @@ test('every fixture move can be described, and unsupported effects are flagged b
 test('attacks with no power say their damage is not in battle yet', () => {
   assert.match(describeMove({ category: 'physical', power: null }), /Damage not in battle yet/);
   assert.doesNotMatch(describeMove({ category: 'physical', power: 50 }), /not in battle yet/);
+});
+
+// --- PP and the fallback attack (ticket #2) ---
+
+test('every move needs a pp of 1 or more, as a whole number', () => {
+  for (const bad of [0, -3, 2.5, '10', null, undefined]) {
+    const raw = readFixtureRaw();
+    const bonk = raw.moves.moves.find((m) => m.id === 'bonk');
+    if (bad === undefined) delete bonk.pp;
+    else bonk.pp = bad;
+    assert.deepEqual(validate(raw), ['moves.json: move "bonk" pp must be a whole number of 1 or more (how many times it can be used in one battle)'], `pp ${bad}`);
+  }
+  for (const ok of [1, 5, 40, 64]) {
+    const raw = readFixtureRaw();
+    raw.moves.moves.find((m) => m.id === 'bonk').pp = ok;
+    assert.deepEqual(validate(raw), [], `pp ${ok}`);
+  }
+});
+
+test('the fallback attack settings are checked', () => {
+  const powerError = 'settings.json: battle.fallbackPower must be a number above 0 (the power of the attack used when every move is out of PP)';
+  const selfError = 'settings.json: battle.fallbackSelfDamagePercent must be a number from 0 to 100 (the share of its max HP a creature loses when it uses the fallback attack)';
+  const check = (key, value) => {
+    const raw = readFixtureRaw();
+    if (value === undefined) delete raw.settings.battle[key];
+    else raw.settings.battle[key] = value;
+    return validate(raw);
+  };
+  for (const bad of [0, -10, '40', null, undefined, NaN, Infinity]) assert.deepEqual(check('fallbackPower', bad), [powerError], `fallbackPower ${bad}`);
+  for (const ok of [1, 40, 12.5]) assert.deepEqual(check('fallbackPower', ok), [], `fallbackPower ${ok}`);
+  for (const bad of [-1, 101, '25', null, undefined, NaN]) assert.deepEqual(check('fallbackSelfDamagePercent', bad), [selfError], `fallbackSelfDamagePercent ${bad}`);
+  for (const ok of [0, 25, 33.3, 100]) assert.deepEqual(check('fallbackSelfDamagePercent', ok), [], `fallbackSelfDamagePercent ${ok}`);
+  // A settings file with no "battle" section reports both, without crashing.
+  const raw = readFixtureRaw();
+  delete raw.settings.battle;
+  assert.ok(validate(raw).includes(powerError) && validate(raw).includes(selfError));
+});
+
+test('the shipped moves all have a valid pp and the shipped settings have both fallback values', () => {
+  const raw = readRaw();
+  for (const m of raw.moves.moves) assert.ok(Number.isInteger(m.pp) && m.pp >= 1, m.id);
+  assert.ok(raw.settings.battle.fallbackPower > 0);
+  assert.ok(raw.settings.battle.fallbackSelfDamagePercent >= 0 && raw.settings.battle.fallbackSelfDamagePercent <= 100);
+  assert.doesNotThrow(() => loadTestData());
 });
