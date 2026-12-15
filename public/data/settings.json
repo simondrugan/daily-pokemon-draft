@@ -19,7 +19,9 @@
     "poisonDamagePercent": 12,
     "paralysisSkipChancePercent": 25,
     "sleepMinTurns": 1,
-    "sleepMaxTurns": 3
+    "sleepMaxTurns": 3,
+    "fallbackPower": 40,
+    "fallbackSelfDamagePercent": 25
   },
   "statusImmunity": {
     "burn": ["fire"],
