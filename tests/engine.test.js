@@ -456,7 +456,7 @@ test('the fallback attack: typeless physical damage that never misses, then the 
     assert.ok(!text.includes('It missed!') && !text.some((t) => /effective|doesn't affect/.test(t)), text.join(' / '));
     // Damage through the normal formula with power fallbackPower, no type bonus.
     const move = fallbackMove(data);
-    assert.deepEqual([move.type, move.category, move.power, move.accuracy], [null, 'physical', b.fallbackPower, null]);
+    assert.deepEqual([move.name, move.type, move.category, move.power, move.accuracy], [b.fallbackName, null, 'physical', b.fallbackPower, null]);
     const dealt = foe.maxHp - foe.hp;
     const low = calcDamage(state, me, foe, move, { crit: false, roll: b.randomMinPercent / 100 }).damage;
     const high = calcDamage(state, me, foe, move, { crit: true, roll: 1 }).damage;

@@ -179,6 +179,9 @@ export function validate(raw) {
   }
   const battle = raw.settings.battle || {};
   const isNum = (x) => typeof x === 'number' && Number.isFinite(x);
+  if (!(typeof battle.fallbackName === 'string' && battle.fallbackName.trim() !== '')) {
+    errors.push('settings.json: battle.fallbackName must be a name in quotes, not empty (what the attack used when every move is out of PP is called)');
+  }
   if (!(isNum(battle.fallbackPower) && battle.fallbackPower > 0)) {
     errors.push('settings.json: battle.fallbackPower must be a number above 0 (the power of the attack used when every move is out of PP)');
   }

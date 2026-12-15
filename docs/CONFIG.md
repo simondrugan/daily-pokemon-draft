@@ -92,11 +92,11 @@ full.
 - A turn lost to sleep, paralysis or flinching costs nothing.
 - PP stays with the creature when it switches out and back in.
 
-When a creature has no PP left on any of its moves, it uses the fallback attack **Desperate
-Strike** instead. It has no type, is physical, never misses and uses the normal damage formula
-with `battle.fallbackPower` as its power. Afterwards the user loses
-`battle.fallbackSelfDamagePercent` of its max HP (at least 1 HP, unless the percent is `0`) and
-can faint from it. Both numbers are in settings.json.
+When a creature has no PP left on any of its moves, it uses the fallback attack instead. Its
+name comes from `battle.fallbackName` (currently **Desperate Strike**). It has no type, is
+physical, never misses and uses the normal damage formula with `battle.fallbackPower` as its
+power. Afterwards the user loses `battle.fallbackSelfDamagePercent` of its max HP (at least 1 HP,
+unless the percent is `0`) and can faint from it. The name and both numbers are in settings.json.
 
 ### Attacks with no power
 
@@ -169,8 +169,9 @@ all of the champion's stats: `1.0` is an even fight, `1.1` is hard.
 - `draft` — number of rounds, options per round, moves per creature, and whether every drafted
   creature is guaranteed an attack of its own type.
 - `battle` — the damage formula's constants, critical-hit chances, and status effect strength.
-  Two settings, both required, control the fallback attack used when a creature has no PP left
+  Three settings, all required, control the fallback attack used when a creature has no PP left
   (see "Limited uses (PP)" above):
+  - `fallbackName` — the name shown in battle: non-empty text (currently `"Desperate Strike"`).
   - `fallbackPower` — its power: a number above `0` (currently `40`).
   - `fallbackSelfDamagePercent` — the share of its max HP the user loses after using it: a
     number from `0` to `100` (currently `25`).

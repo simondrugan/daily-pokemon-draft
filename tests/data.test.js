@@ -177,6 +177,7 @@ test('every move needs a pp of 1 or more, as a whole number', () => {
 });
 
 test('the fallback attack settings are checked', () => {
+  const nameError = 'settings.json: battle.fallbackName must be a name in quotes, not empty (what the attack used when every move is out of PP is called)';
   const powerError = 'settings.json: battle.fallbackPower must be a number above 0 (the power of the attack used when every move is out of PP)';
   const selfError = 'settings.json: battle.fallbackSelfDamagePercent must be a number from 0 to 100 (the share of its max HP a creature loses when it uses the fallback attack)';
   const check = (key, value) => {
@@ -185,19 +186,22 @@ test('the fallback attack settings are checked', () => {
     else raw.settings.battle[key] = value;
     return validate(raw);
   };
+  for (const bad of ['', '   ', 40, null, undefined, ['Desperate Strike']]) assert.deepEqual(check('fallbackName', bad), [nameError], `fallbackName ${JSON.stringify(bad)}`);
+  for (const ok of ['Desperate Strike', 'Struggle']) assert.deepEqual(check('fallbackName', ok), [], `fallbackName ${ok}`);
   for (const bad of [0, -10, '40', null, undefined, NaN, Infinity]) assert.deepEqual(check('fallbackPower', bad), [powerError], `fallbackPower ${bad}`);
   for (const ok of [1, 40, 12.5]) assert.deepEqual(check('fallbackPower', ok), [], `fallbackPower ${ok}`);
   for (const bad of [-1, 101, '25', null, undefined, NaN]) assert.deepEqual(check('fallbackSelfDamagePercent', bad), [selfError], `fallbackSelfDamagePercent ${bad}`);
   for (const ok of [0, 25, 33.3, 100]) assert.deepEqual(check('fallbackSelfDamagePercent', ok), [], `fallbackSelfDamagePercent ${ok}`);
-  // A settings file with no "battle" section reports both, without crashing.
+  // A settings file with no "battle" section reports all three, without crashing.
   const raw = readFixtureRaw();
   delete raw.settings.battle;
-  assert.ok(validate(raw).includes(powerError) && validate(raw).includes(selfError));
+  for (const e of [nameError, powerError, selfError]) assert.ok(validate(raw).includes(e), e);
 });
 
-test('the shipped moves all have a valid pp and the shipped settings have both fallback values', () => {
+test('the shipped moves all have a valid pp and the shipped settings have all fallback values', () => {
   const raw = readRaw();
   for (const m of raw.moves.moves) assert.ok(Number.isInteger(m.pp) && m.pp >= 1, m.id);
+  assert.ok(typeof raw.settings.battle.fallbackName === 'string' && raw.settings.battle.fallbackName.trim() !== '');
   assert.ok(raw.settings.battle.fallbackPower > 0);
   assert.ok(raw.settings.battle.fallbackSelfDamagePercent >= 0 && raw.settings.battle.fallbackSelfDamagePercent <= 100);
   assert.doesNotThrow(() => loadTestData());

@@ -59,7 +59,7 @@ export const outOfMoves = (f) => usableMoves(f).length === 0;
 // The attack a creature uses when all its moves are out of PP. Typeless (so never super
 // effective, resisted or blocked), physical, never misses, and costs the user some HP.
 export function fallbackMove(data) {
-  return { id: 'fallback', name: 'Desperate Strike', type: null, category: 'physical', power: data.settings.battle.fallbackPower, accuracy: null };
+  return { id: 'fallback', name: data.settings.battle.fallbackName, type: null, category: 'physical', power: data.settings.battle.fallbackPower, accuracy: null };
 }
 
 export const stageMult = (n) => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));

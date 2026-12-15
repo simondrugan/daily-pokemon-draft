@@ -20,6 +20,7 @@
     "paralysisSkipChancePercent": 25,
     "sleepMinTurns": 1,
     "sleepMaxTurns": 3,
+    "fallbackName": "Desperate Strike",
     "fallbackPower": 40,
     "fallbackSelfDamagePercent": 25
   },

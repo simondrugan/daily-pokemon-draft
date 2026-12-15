@@ -21,7 +21,8 @@
     "sleepMinTurns": 1,
     "sleepMaxTurns": 3,
     "fallbackPower": 40,
-    "fallbackSelfDamagePercent": 25
+    "fallbackSelfDamagePercent": 25,
+    "fallbackName": "Desperate Strike"
   },
   "statusImmunity": {
     "burn": ["fire"],
