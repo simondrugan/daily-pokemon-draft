@@ -241,8 +241,11 @@ test('no "move" event when the creature flinches, is fully paralysed or is aslee
 test('"move" events name a known move, match the "used" messages, and seeded battles end as before', () => {
   // Winner, turns and next random number per seed, recorded from the engine before "move" events existed.
   const before = [['foe', 22, 26423230], ['foe', 12, 303410126], ['foe', 15, 902601570], ['foe', 8, 984934699], ['foe', 10, 361782834]];
+  // The recording predates the champion's voluntary switching (#1), so it is turned off here;
+  // switching has its own tests in ai.test.js.
+  const noSwitching = { ...data, settings: { ...data.settings, ai: { ...data.settings.ai, switchEagerness: 0 } } };
   [1, 2, 3, 4, 5].forEach((seed, n) => {
-    const s = createBattle(data, team(data, seed), seed);
+    const s = createBattle(noSwitching, team(data, seed), seed);
     let i = 0;
     while (s.phase !== 'over' && i < 300) {
       if (s.phase === 'forceSwitch') { forceSwitch(s, living(s, 'player')[0]); continue; }
