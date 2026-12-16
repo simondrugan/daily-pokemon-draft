@@ -142,6 +142,62 @@ Each creature's picture is a file in `public/icons/`, named after the creature's
 - Draw the creature facing left. The game mirrors it for the player's side of the battle.
 - When you add a new creature, run `npm run icons` to create a placeholder picture for it. That
   command never overwrites an existing file.
+- `npm run icons -- --force` redraws every placeholder picture. It does not replace pictures
+  drawn from names (see below): it leaves a file alone when its `<svg>` tag has
+  `data-icon="names"` (every picture made by `--names` has it) or when the file is exactly the
+  creature's name-based picture. It does replace any other picture, so protect hand-drawn art
+  with `KEEP`.
+- To protect a picture from every icon command, add the creature's `id` on its own line in
+  `public/icons/KEEP` (lines starting with `#` are comments).
+
+### Icons drawn from names (icon-features.json)
+
+`npm run icons -- --names` draws each creature from the parts of its name: "Cindermane" gets
+embers (from `cind`) and a mane (from `mane`). The list that decides this is
+`public/data/icon-features.json`. The game itself does not read it; only the icon command does.
+
+```json
+"parts": {
+  "cind":   ["embers"],
+  "mane":   ["mane"],
+  "coil":   ["body:serpent"],
+  "moth":   ["gauzewings", "antennae"]
+}
+```
+
+- `features` lists every feature that can be drawn, with what it looks like. `bodies` lists the
+  body shapes. Only these names can be used in `parts`; adding a new name also needs a drawing
+  in `tools/icon-art.js`.
+- `parts` maps a piece of a name (lower case letters) to features. `"body:serpent"` picks the
+  body shape instead of adding a feature.
+- A name is matched against every part, longest part first, and each letter is used only once:
+  in "thornrake", `thorn` wins over `horn`.
+- The body comes from the first part (reading the name left to right) that names one. If none
+  does, it comes from `typeBodies` for the creature's first type listed there (for example every
+  bug-type is drawn on the `bug` body), and otherwise it is `defaultBody`.
+- Colours come from the creature's types in types.json: the body is the first type's colour, the
+  details are the second type's colour (or a darker shade with one type).
+
+Commands:
+
+- `npm run icons -- --names --dry-run` shows what every icon would be made of, and writes nothing.
+- `npm run icons -- --names --from 1 --to 50` redraws creatures 1 to 50 (their order in
+  creatures.json). `--from=1 --to=50` works too. Leave out `--from`/`--to` to redraw all of them.
+
+`--from`, `--to` and `--dry-run` only work with `--names`, and `--force` cannot be combined with
+`--names`. A misspelt or unknown option, or a number that is missing or out of range, stops the
+command with a message before anything is written. Every picture is drawn before any file is
+written, so a problem never leaves half of the pictures redrawn.
+
+`--names` replaces the existing pictures of the creatures in range, except creatures with their
+own `icon` field and those listed in `public/icons/KEEP`. Pictures of creatures that are no longer
+in creatures.json are never touched. If a creature in range matches no part with a feature, the
+command lists it and writes nothing; add a part of its name to `parts` and run it again.
+Mistakes in the file are reported in plain words, for example
+`icon-features.json: unknown feature 'wings2' for name part 'gossa'`. The file may only have the
+keys `about` (a note for you), `features`, `bodies`, `defaultBody`, `typeBodies` and `parts`, and
+every feature and body it lists needs a drawing in `tools/icon-art.js`
+(`icon-features.json: feature 'sparkles' has no drawing in tools/icon-art.js`).
 
 ## champion.json
 
