@@ -158,6 +158,62 @@ Each creature's picture is a file in `public/icons/`, named after the creature's
 - Draw the creature facing left. The game mirrors it for the player's side of the battle.
 - When you add a new creature, run `npm run icons` to create a placeholder picture for it. That
   command never overwrites an existing file.
+- `npm run icons -- --force` redraws every placeholder picture. It does not replace pictures
+  drawn from names (see below): it leaves a file alone when its `<svg>` tag has
+  `data-icon="names"` (every picture made by `--names` has it) or when the file is exactly the
+  creature's name-based picture. It does replace any other picture, so protect hand-drawn art
+  with `KEEP`.
+- To protect a picture from every icon command, add the creature's `id` on its own line in
+  `public/icons/KEEP` (lines starting with `#` are comments).
+
+### Icons drawn from names (icon-features.json)
+
+`npm run icons -- --names` draws each creature from the parts of its name: "Cindermane" gets
+embers (from `cind`) and a mane (from `mane`). The list that decides this is
+`public/data/icon-features.json`. The game itself does not read it; only the icon command does.
+
+```json
+"parts": {
+  "cind":   ["embers"],
+  "mane":   ["mane"],
+  "coil":   ["body:serpent"],
+  "moth":   ["gauzewings", "antennae"]
+}
+```
+
+- `features` lists every feature that can be drawn, with what it looks like. `bodies` lists the
+  body shapes. Only these names can be used in `parts`; adding a new name also needs a drawing
+  in `tools/icon-art.js`.
+- `parts` maps a piece of a name (lower case letters) to features. `"body:serpent"` picks the
+  body shape instead of adding a feature.
+- A name is matched against every part, longest part first, and each letter is used only once:
+  in "thornrake", `thorn` wins over `horn`.
+- The body comes from the first part (reading the name left to right) that names one. If none
+  does, it comes from `typeBodies` for the creature's first type listed there (for example every
+  bug-type is drawn on the `bug` body), and otherwise it is `defaultBody`.
+- Colours come from the creature's types in types.json: the body is the first type's colour, the
+  details are the second type's colour (or a darker shade with one type).
+
+Commands:
+
+- `npm run icons -- --names --dry-run` shows what every icon would be made of, and writes nothing.
+- `npm run icons -- --names --from 1 --to 50` redraws creatures 1 to 50 (their order in
+  creatures.json). `--from=1 --to=50` works too. Leave out `--from`/`--to` to redraw all of them.
+
+`--from`, `--to` and `--dry-run` only work with `--names`, and `--force` cannot be combined with
+`--names`. A misspelt or unknown option, or a number that is missing or out of range, stops the
+command with a message before anything is written. Every picture is drawn before any file is
+written, so a problem never leaves half of the pictures redrawn.
+
+`--names` replaces the existing pictures of the creatures in range, except creatures with their
+own `icon` field and those listed in `public/icons/KEEP`. Pictures of creatures that are no longer
+in creatures.json are never touched. If a creature in range matches no part with a feature, the
+command lists it and writes nothing; add a part of its name to `parts` and run it again.
+Mistakes in the file are reported in plain words, for example
+`icon-features.json: unknown feature 'wings2' for name part 'gossa'`. The file may only have the
+keys `about` (a note for you), `features`, `bodies`, `defaultBody`, `typeBodies` and `parts`, and
+every feature and body it lists needs a drawing in `tools/icon-art.js`
+(`icon-features.json: feature 'sparkles' has no drawing in tools/icon-art.js`).
 
 ## champion.json
 
@@ -175,7 +231,47 @@ all of the champion's stats: `1.0` is an even fight, `1.1` is hard.
   - `fallbackPower` — its power: a number above `0` (currently `40`).
   - `fallbackSelfDamagePercent` — the share of its max HP the user loses after using it: a
     number from `0` to `100` (currently `25`).
+- `ai` — when the champion switches out of a bad matchup, see below.
 - `statusImmunity` — which types cannot be given which status.
+
+### ai
+
+The champion can pull its active creature out when it is losing the type matchup. It only
+considers this when all of these hold: its creature is weak to your creature's type, it has no
+attack that is strong against yours, it has been in for at least `switchCooldownTurns` turns,
+and it has another creature still standing whose matchup is clearly better. Your own creatures
+never switch on their own.
+
+```json
+"ai": {
+  "switchEagerness": 60,
+  "switchMinMargin": 1,
+  "switchCooldownTurns": 2
+},
+```
+
+| Field | Allowed | What it does |
+|---|---|---|
+| `switchEagerness` | number from 0 to 100 | Percent chance the champion actually switches once a switch is worth it. Higher makes the champion switch more reliably and play a little harder. `0` turns switching off completely (battles then play out exactly as before switching existed). |
+| `switchMinMargin` | number, 0 or more | How much better a benched creature's matchup must be than the active one's before switching is considered. Lower means it switches for small gains; higher means only for clear-cut ones, so switches become rarer. |
+| `switchCooldownTurns` | whole number, 0 or more | Full turns a creature must stay in before the champion can pull it, including the creature it leads with. Lower makes the champion more slippery (and harder); `0` lets it switch on the first turn. Higher makes switches rarer. |
+
+How `switchCooldownTurns` counts: the turn a creature comes in on does not count, whether it
+came in by a switch or after a faint. With `2`, a creature switched in on turn 3, or sent in
+when another fainted at the end of turn 3, stays in for turns 4 and 5 and can leave from turn 6
+at the earliest. The lead counts from the start of the battle, so it can leave from turn 3.
+
+How the matchup is scored, for `switchMinMargin`: take the creature's best attack against your
+creature (2 for double damage, 1 for normal, 0.5 for half, 0 for no effect; 4 or 0.25 when
+both of a two-type target's types count), subtract how hard your creature's types hit it (the
+worst one, same scale), and add half its remaining HP share. A
+full-HP creature with a double-damage attack that takes half damage scores 2 − 0.5 + 0.5 = 2; a
+full-HP creature that takes double damage and only has half-damage attacks scores
+0.5 − 2 + 0.5 = −1. So a margin of `1` means "at least one step better".
+
+With the shipped values (60, 1, 2) the champion switches in about half of all battles, usually
+once. Each value only moves `npm run balance` by a few points, so it is a feel setting more than
+a difficulty dial; use `statMultiplier` in champion.json for difficulty.
 
 ## Checking balance
 

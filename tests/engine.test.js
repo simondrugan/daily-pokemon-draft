@@ -250,8 +250,11 @@ test('"move" events name a known move, match the "used" messages, and seeded bat
   // out of Crag Slam (pp 5) on turn 6 and turn 9, so those battles now go differently. They were
   // ['foe', 12, 303410126] and ['foe', 15, 902601570]. Seeds 1, 4 and 5 never run a move out of PP.
   const before = [['foe', 22, 26423230], ['foe', 15, 118734901], ['foe', 15, 384400092], ['foe', 8, 984934699], ['foe', 10, 361782834]];
+  // The recording predates the champion's voluntary switching (#1), so it is turned off here;
+  // switching has its own tests in ai.test.js.
+  const noSwitching = { ...data, settings: { ...data.settings, ai: { ...data.settings.ai, switchEagerness: 0 } } };
   [1, 2, 3, 4, 5].forEach((seed, n) => {
-    const s = createBattle(data, team(data, seed), seed);
+    const s = createBattle(noSwitching, team(data, seed), seed);
     let i = 0;
     while (s.phase !== 'over' && i < 300) {
       if (s.phase === 'forceSwitch') { forceSwitch(s, living(s, 'player')[0]); continue; }
