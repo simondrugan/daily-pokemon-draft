@@ -558,6 +558,15 @@ async function act(fn) {
       // to record. Flash the attacker red once; the 'anim' event that follows plays the usual lunge.
       flashDesperate($(`#f-${e.side} .f-sprite`));
     } else if (e.t === 'switch') {
+      // A chosen switch carries `from`; show the withdrawal before the "sent out" message.
+      // Names never change in battle, so reading them from the final state is safe.
+      if ('from' in e) {
+        const s = app.battle.sides[e.side];
+        const name = s.team[e.from].name;
+        app.log.push(e.side === 'foe' ? `${s.name} withdrew ${name}!` : `${name}, come back!`);
+        renderLog();
+        if (ms) await sleep(ms);
+      }
       // Same as doSwitch in engine.js: the creature leaving loses its stat changes.
       const v = app.view[e.side];
       v.stages[v.active] = { ...ZERO_STAGES };
