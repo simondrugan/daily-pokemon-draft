@@ -1,0 +1,27 @@
+{
+  "opponents": [
+    {
+      "id": "test-champion",
+      "name": "Champion Test",
+      "intro": "A practice champion for the test suite.",
+      "difficulty": "hard",
+      "statMultiplier": 1.05,
+      "team": [
+        {"creature": "cragmaw",  "moves": ["kiln-blast", "crag-slam", "grit-lob", "shell-up"]},
+        {"creature": "wispling", "moves": ["gloom-touch", "wail", "thought-poke", "fog-veil"]},
+        {"creature": "copyclay", "moves": ["mimic-dance", "fog-veil"]}
+      ]
+    },
+    {
+      "id": "test-hiker",
+      "name": "Hiker Test",
+      "intro": "A gentler practice opponent for the test suite.",
+      "difficulty": "easy",
+      "statMultiplier": 0.9,
+      "team": [
+        {"creature": "emberkit", "moves": ["cinder-flick", "kiln-blast"]},
+        {"creature": "sproutle", "moves": ["sap-bite"]}
+      ]
+    }
+  ]
+}

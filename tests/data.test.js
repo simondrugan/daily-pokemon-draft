@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readRaw, loadTestData, readFixtureRaw, loadFixtureData } from './helpers.js';
-import { validate, effectiveness, describeMove, UNSUPPORTED, isAttack, isSupportedEffect, hasHighCrit } from '../public/js/data.js';
+import { validate, effectiveness, describeMove, UNSUPPORTED, isAttack, isSupportedEffect, hasHighCrit, DIFFICULTIES } from '../public/js/data.js';
 
 // --- Checks on the shipped game data (public/data/) ---
 
@@ -157,4 +157,71 @@ test('every fixture move can be described, and unsupported effects are flagged b
 test('attacks with no power say their damage is not in battle yet', () => {
   assert.match(describeMove({ category: 'physical', power: null }), /Damage not in battle yet/);
   assert.doesNotMatch(describeMove({ category: 'physical', power: 50 }), /not in battle yet/);
+});
+
+// --- Validation of opponents.json ---
+
+const opponentErrors = (change) => {
+  const raw = readFixtureRaw();
+  change(raw.opponents.opponents, raw);
+  return validate(raw);
+};
+
+test('the fixture has two opponents with lookup by id, and no data.champion', () => {
+  const data = loadFixtureData();
+  assert.deepEqual(data.opponents.map((o) => o.id), ['test-champion', 'test-hiker']);
+  assert.equal(data.opponentById['test-hiker'].name, 'Hiker Test');
+  assert.equal('champion' in data, false);
+});
+
+test('opponents.json needs at least one opponent', () => {
+  const msg = 'opponents.json: "opponents" needs at least one opponent';
+  assert.deepEqual(opponentErrors((list) => list.splice(0)), [msg]);
+  assert.deepEqual(opponentErrors((_l, raw) => { delete raw.opponents.opponents; }), [msg]);
+});
+
+test('opponent ids must be present and different', () => {
+  assert.ok(opponentErrors((list) => { list[1].id = ''; }).includes('opponents.json: "Hiker Test" has no id'));
+  assert.ok(opponentErrors((list) => { delete list[1].id; }).includes('opponents.json: "Hiker Test" has no id'));
+  assert.ok(opponentErrors((list) => { list[1].id = 'test-champion'; })
+    .includes('opponents.json: two opponents have the id "test-champion"; each id must be different'));
+});
+
+test('an opponent entry must be an object', () => {
+  assert.deepEqual(opponentErrors((list) => { list[1] = 'hiker'; }),
+    ['opponents.json: opponent 2 must be written in { } with id, name, intro, difficulty, statMultiplier and team']);
+});
+
+test('an opponent needs a name', () => {
+  assert.ok(opponentErrors((list) => { list[1].name = ' '; }).includes('opponents.json: "test-hiker" has no name'));
+});
+
+test('an opponent difficulty must be easy, medium or hard', () => {
+  for (const ok of DIFFICULTIES) assert.deepEqual(opponentErrors((list) => { list[1].difficulty = ok; }), []);
+  assert.deepEqual(DIFFICULTIES, ['easy', 'medium', 'hard']);
+  assert.ok(opponentErrors((list) => { list[1].difficulty = 'Hard'; })
+    .includes('opponents.json: "Hiker Test" has difficulty "Hard", but it must be one of "easy", "medium", "hard"'));
+  assert.ok(opponentErrors((list) => { delete list[1].difficulty; }).some((e) => e.startsWith('opponents.json: "Hiker Test" has difficulty undefined')));
+});
+
+test('an opponent statMultiplier must be a positive number', () => {
+  for (const bad of [0, -1, '1.1', null]) {
+    assert.ok(opponentErrors((list) => { list[1].statMultiplier = bad; })
+      .includes(`opponents.json: "Hiker Test" has statMultiplier ${JSON.stringify(bad)}, but it must be a number above 0 (1.0 is an even fight)`), String(bad));
+  }
+  assert.deepEqual(opponentErrors((list) => { list[1].statMultiplier = 0.5; }), []);
+});
+
+test('an opponent team must be non-empty with known creatures and moves, and errors name the opponent', () => {
+  assert.ok(opponentErrors((list) => { list[1].team = []; }).includes('opponents.json: "Hiker Test" team is empty'));
+  assert.ok(opponentErrors((list) => { delete list[1].team; }).includes('opponents.json: "Hiker Test" team is empty'));
+  assert.ok(opponentErrors((list) => { list[1].team[0].creature = 'nobody'; }).includes('opponents.json: "Hiker Test" has unknown creature "nobody"'));
+  assert.ok(opponentErrors((list) => { list[1].team[0].moves.push('x'); }).includes('opponents.json: "Hiker Test" has unknown move "x"'));
+  assert.ok(opponentErrors((list) => { list[1].team[0].moves = []; }).includes('opponents.json: "Hiker Test" creature "emberkit" has no moves'));
+});
+
+test('a missing opponents.json is reported by name', () => {
+  const raw = readFixtureRaw();
+  delete raw.opponents;
+  assert.deepEqual(validate(raw), ['opponents.json is missing']);
 });

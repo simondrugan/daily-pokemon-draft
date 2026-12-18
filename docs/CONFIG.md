@@ -128,7 +128,7 @@ move.
   whole move pool when drafted.
 - A creature needs at least one attack (a physical or special move with power above 0) to be
   offered in the draft. A creature without one is still allowed in the file and can be used by
-  the champion, but players never see it in the draft. The checker counts only creatures that
+  the opponent, but players never see it in the draft. The checker counts only creatures that
   have an attack when it checks there are enough for the draft.
 
 ## Creature icons
@@ -199,22 +199,57 @@ keys `about` (a note for you), `features`, `bodies`, `defaultBody`, `typeBodies`
 every feature and body it lists needs a drawing in `tools/icon-art.js`
 (`icon-features.json: feature 'sparkles' has no drawing in tools/icon-art.js`).
 
-## champion.json
+## opponents.json
 
-The opponent's name, intro line and team (each with a fixed move set). `statMultiplier` scales
-all of the champion's stats: `1.0` is an even fight, `1.1` is hard.
+The opponents you can battle. `opponents` is a list with one entry per opponent, and each
+creature on an opponent's team is one line with its fixed move set. This is the real entry:
+
+```json
+{
+  "id": "sable",
+  "name": "Champion Sable",
+  "intro": "Sable has held the summit for years. Nobody has seen her lose.",
+  "difficulty": "hard",
+  "statMultiplier": 1.05,
+  "team": [
+    { "creature": "budrake",    "moves": ["assist-boost", "belly-flop", "blade-waltz", "blossom-waltz"] },
+    { "creature": "cindrel",    "moves": ["alloy-talon", "assist-boost", "belly-flop", "bite"] }
+  ]
+}
+```
+
+(Sable's real team has six creatures; two are shown here.)
+
+| Field | Allowed | What it does |
+|---|---|---|
+| `id` | text, different for every opponent (lower case, like creature ids) | Used by the game to tell opponents apart. Players never see it. |
+| `name` | text | Shown in the game ("Challenge Champion Sable"). |
+| `intro` | text | One line shown before the battle. Can be left out. |
+| `difficulty` | `"easy"`, `"medium"` or `"hard"` | A label shown to the player. It does not change the battle by itself; `statMultiplier` and the team do. |
+| `statMultiplier` | number above 0 | Scales all of this opponent's stats: `1.0` is an even fight, `1.1` is hard, `0.9` is gentler. |
+| `team` | at least one creature | The creatures, in the order they are sent out. Each needs a `creature` id from creatures.json and a list of `moves` from moves.json. A creature with no attack is allowed here. |
+
+Mistakes name the opponent, for example `opponents.json: "Hiker Moss" has unknown move "x"`.
+
+### Today's opponent
+
+Each day has an opponent, the same for everyone, like the daily draft. It is picked from the
+date alone, by position in the list. This means **adding, removing or reordering opponents
+changes which opponent each date gets**, including today, so make such changes knowing that
+today's opponent may switch. Changing an opponent's team or numbers keeps the dates as they are.
+The daily draft itself is not affected by the opponent list.
 
 ## settings.json
 
 - `draft` — number of rounds, options per round, moves per creature, and whether every drafted
   creature is guaranteed an attack of its own type.
 - `battle` — the damage formula's constants, critical-hit chances, and status effect strength.
-- `ai` — when the champion switches out of a bad matchup, see below.
+- `ai` — when the opponent switches out of a bad matchup, see below.
 - `statusImmunity` — which types cannot be given which status.
 
 ### ai
 
-The champion can pull its active creature out when it is losing the type matchup. It only
+The opponent can pull its active creature out when it is losing the type matchup. It only
 considers this when all of these hold: its creature is weak to your creature's type, it has no
 attack that is strong against yours, it has been in for at least `switchCooldownTurns` turns,
 and it has another creature still standing whose matchup is clearly better. Your own creatures
@@ -230,9 +265,9 @@ never switch on their own.
 
 | Field | Allowed | What it does |
 |---|---|---|
-| `switchEagerness` | number from 0 to 100 | Percent chance the champion actually switches once a switch is worth it. Higher makes the champion switch more reliably and play a little harder. `0` turns switching off completely (battles then play out exactly as before switching existed). |
+| `switchEagerness` | number from 0 to 100 | Percent chance the opponent actually switches once a switch is worth it. Higher makes the opponent switch more reliably and play a little harder. `0` turns switching off completely (battles then play out exactly as before switching existed). |
 | `switchMinMargin` | number, 0 or more | How much better a benched creature's matchup must be than the active one's before switching is considered. Lower means it switches for small gains; higher means only for clear-cut ones, so switches become rarer. |
-| `switchCooldownTurns` | whole number, 0 or more | Full turns a creature must stay in before the champion can pull it, including the creature it leads with. Lower makes the champion more slippery (and harder); `0` lets it switch on the first turn. Higher makes switches rarer. |
+| `switchCooldownTurns` | whole number, 0 or more | Full turns a creature must stay in before the opponent can pull it, including the creature it leads with. Lower makes the opponent more slippery (and harder); `0` lets it switch on the first turn. Higher makes switches rarer. |
 
 How `switchCooldownTurns` counts: the turn a creature comes in on does not count, whether it
 came in by a switch or after a faint. With `2`, a creature switched in on turn 3, or sent in
@@ -247,11 +282,11 @@ full-HP creature with a double-damage attack that takes half damage scores 2 −
 full-HP creature that takes double damage and only has half-damage attacks scores
 0.5 − 2 + 0.5 = −1. So a margin of `1` means "at least one step better".
 
-With the shipped values (60, 1, 2) the champion switches in about half of all battles, usually
+With the shipped values (60, 1, 2) the opponent switches in about half of all battles, usually
 once. Each value only moves `npm run balance` by a few points, so it is a feel setting more than
-a difficulty dial; use `statMultiplier` in champion.json for difficulty.
+a difficulty dial; use `statMultiplier` in opponents.json for difficulty.
 
 ## Checking balance
 
-After a change, `npm run balance` prints how often three simple computer drafters beat the
-champion. Use it to see whether a change made the game easier or harder.
+After a change, `npm run balance` prints how often three simple computer drafters beat each
+opponent, one block per opponent. Use it to see whether a change made the game easier or harder.

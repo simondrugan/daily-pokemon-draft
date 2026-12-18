@@ -10,6 +10,12 @@ export function dailySeed(dateString = todayString()) {
   return hashString('summit-draft:' + dateString);
 }
 
+// Today's opponent: the same for everyone on a given UTC date. Uses its own hash key, so it
+// does not change the daily draft. Adding or reordering opponents changes which date gets whom.
+export function dailyOpponent(data, dateString = todayString()) {
+  return data.opponents[hashString('summit-opponent:' + dateString) % data.opponents.length];
+}
+
 // Picks a random move set for a creature from its move pool.
 // A pool with movesPerCreature moves or fewer gives the whole pool (attack first).
 export function rollMoves(data, creature, rng) {
