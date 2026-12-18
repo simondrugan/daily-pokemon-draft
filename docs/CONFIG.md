@@ -58,7 +58,8 @@ And `slash`, which has a higher critical-hit chance:
 | `accuracy` | Percent chance to hit. `null` means it never misses |
 | `priority` | Optional, `0` if left out. Higher numbers go first: a move with `1` goes before normal moves, `2` before `1`, and so on. Negative numbers go last: a move with `-5` goes after normal moves. Speed only decides the order between moves with the same priority |
 | `effects` | Optional list, see below |
-| `pp`, `description`, `inLatestEdition` | Kept for reference. The game does not read them; the move list in the game writes its own description from `effects` |
+| `pp` | How many times the move can be used in one battle. Required on every move: a whole number of `1` or more. See "Limited uses (PP)" below |
+| `description`, `inLatestEdition` | Kept for reference. The game does not read them; the move list in the game writes its own description from `effects` |
 
 `highCrit: true` written on the move itself (outside `effects`) is also accepted and does the
 same as the `highCrit` effect below. Use one or the other; the file uses the effect.
@@ -81,6 +82,21 @@ These examples are taken from real moves: `blade-waltz` (stage), `body-ram` (rec
 (drain), `dawn-glow` (heal), `bite` (flinch). A stage effect on `foe` with a negative number,
 like `growl`'s `{"type": "stage", "target": "foe", "stat": "atk", "stages": -1}`, lowers the
 foe's stat.
+
+### Limited uses (PP)
+
+Each move can be used `pp` times per battle; every creature starts the battle with its moves
+full.
+
+- Every attempted move costs 1 PP, even if it misses or nothing happens.
+- A turn lost to sleep, paralysis or flinching costs nothing.
+- PP stays with the creature when it switches out and back in.
+
+When a creature has no PP left on any of its moves, it uses the fallback attack instead. Its
+name comes from `battle.fallbackName` (currently **Desperate Strike**). It has no type, is
+physical, never misses and uses the normal damage formula with `battle.fallbackPower` as its
+power. Afterwards the user loses `battle.fallbackSelfDamagePercent` of its max HP (at least 1 HP,
+unless the percent is `0`) and can faint from it. The name and both numbers are in settings.json.
 
 ### Attacks with no power
 
@@ -209,6 +225,12 @@ all of the champion's stats: `1.0` is an even fight, `1.1` is hard.
 - `draft` — number of rounds, options per round, moves per creature, and whether every drafted
   creature is guaranteed an attack of its own type.
 - `battle` — the damage formula's constants, critical-hit chances, and status effect strength.
+  Three settings, all required, control the fallback attack used when a creature has no PP left
+  (see "Limited uses (PP)" above):
+  - `fallbackName` — the name shown in battle: non-empty text (currently `"Desperate Strike"`).
+  - `fallbackPower` — its power: a number above `0` (currently `40`).
+  - `fallbackSelfDamagePercent` — the share of its max HP the user loses after using it: a
+    number from `0` to `100` (currently `25`).
 - `ai` — when the champion switches out of a bad matchup, see below.
 - `statusImmunity` — which types cannot be given which status.
 

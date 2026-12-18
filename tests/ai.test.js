@@ -263,3 +263,40 @@ test('ai fields with the wrong value are reported in plain language', () => {
     assert.deepEqual(aiErrors((s) => (s.ai[field] = value)), [], `${field} = ${value}`);
   }
 });
+
+test('a champion creature that switches out and back in keeps the PP it had left, and a switch costs none', () => {
+  const d = setup([ember, sprout], eager);
+  // Emberkit is fine against the player's Emberkit, weak to Puddlefin; Sproutle the other way round.
+  const plan = [rest, rest, { type: 'switch', index: 1 }, rest, { type: 'switch', index: 0 }, rest, rest];
+  const play = () => {
+    const state = createBattle(d, [playerEmber, playerPuddle], 5);
+    const foeActions = [];
+    const ppAfter = [];
+    const log = [];
+    for (const playerAction of plan) {
+      const foeAction = chooseAction(state, 'foe');
+      foeActions.push(foeAction.type === 'switch' ? `switch ${foeAction.index}` : foeAction.type);
+      log.push(runTurn(state, playerAction, foeAction, chooseSwitch));
+      assert.equal(state.phase, 'choose');
+      ppAfter.push(state.sides.foe.team.map((f) => [...f.pp]));
+    }
+    return { state, foeActions, ppAfter, log: JSON.stringify(log) };
+  };
+  const { state, foeActions, ppAfter, log } = play();
+  // Turn 4: out to Sproutle against Puddlefin. Turn 6: back to Emberkit against Emberkit.
+  assert.deepEqual(foeActions, ['move', 'move', 'move', 'switch 1', 'move', 'switch 0', 'move']);
+  const total = (pp) => pp.reduce((a, b) => a + b, 0);
+  const ember0 = ppAfter[2][0];
+  assert.equal(total(ember0), 25 + 15 - 3, 'Emberkit used three moves before leaving');
+  // The switch turns cost no PP on either creature.
+  assert.deepEqual(ppAfter[3], ppAfter[2]);
+  assert.deepEqual(ppAfter[5], ppAfter[4]);
+  // Emberkit sat on the bench with what it had left, and comes back with it.
+  assert.deepEqual(ppAfter[4][0], ember0);
+  assert.deepEqual(ppAfter[5][0], ember0);
+  assert.deepEqual(ppAfter[5][1], [14], 'Sproutle keeps the PP it spent too');
+  // Its next move spends from what it kept.
+  assert.equal(total(state.sides.foe.team[0].pp), total(ember0) - 1);
+  // The same seed plays out exactly the same.
+  assert.equal(play().log, log);
+});
