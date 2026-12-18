@@ -1,11 +1,11 @@
 // Battle engine. Pure logic, no DOM: it takes actions and returns a list of events
 // that the UI plays back. All numbers come from data/settings.json.
 import { makeRng } from './rng.js';
-import { effectiveness, STAGE_STATS, isAttack, supportedEffects, hasHighCrit } from './data.js';
+import { effectiveness, STAGE_STATS, isAttack, supportedEffects, hasHighCrit, zeroStages, RANDOM_STATUS } from './data.js';
 
 export const other = (side) => (side === 'player' ? 'foe' : 'player');
 
-const STAT_NAMES = { atk: 'Attack', def: 'Defense', spa: 'Sp. Attack', spd: 'Sp. Defense', spe: 'Speed' };
+const STAT_NAMES = { atk: 'Attack', def: 'Defense', spa: 'Sp. Attack', spd: 'Sp. Defense', spe: 'Speed', accuracy: 'Accuracy', evasion: 'Evasion' };
 
 export function calcStats(base, level, mult = 1) {
   const scale = (level / 100) * mult;
@@ -27,7 +27,9 @@ export function makeFighter(data, slot, mult = 1) {
     moves: slot.moves.slice(),
     status: null,
     sleepTurns: 0,
-    stages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+    // Badly poisoned: the number of the coming end-of-turn hit (1 = first). Back to 1 on switching out.
+    badPoisonTurn: 1,
+    stages: zeroStages(),
     flinched: false,
   };
 }
@@ -54,6 +56,15 @@ export const activeOf = (state, side) => state.sides[side].team[state.sides[side
 export const turnsActive = (state, side) => state.turn - state.sides[side].activeSince;
 export const living = (state, side) =>
   state.sides[side].team.map((f, i) => (f.hp > 0 ? i : -1)).filter((i) => i >= 0);
+
+// Percent chance that `move` from attacker hits defender, after accuracy and evasion stages.
+// Moves with accuracy null never miss (100). The result can be above 100, which always hits.
+export function hitChance(state, attacker, defender, move) {
+  if (move.accuracy == null) return 100;
+  const base = state.data.settings.battle.accuracyStageBase;
+  const s = Math.max(-6, Math.min(6, (attacker.stages.accuracy || 0) - (defender.stages.evasion || 0)));
+  return move.accuracy * (s >= 0 ? (base + s) / base : base / (base - s));
+}
 
 export function effectiveSpeed(f) {
   return f.stats.spe * stageMult(f.stages.spe) * (f.status === 'paralysis' ? 0.5 : 1);
@@ -113,7 +124,11 @@ function applyStatus(state, side, status, events, announceFail) {
   const b = state.data.settings.battle;
   f.status = status;
   if (status === 'sleep') f.sleepTurns = b.sleepMinTurns + state.rng.int(b.sleepMaxTurns - b.sleepMinTurns + 1);
-  const text = { burn: 'was burned', poison: 'was poisoned', paralysis: 'was paralysed', sleep: 'fell asleep' }[status];
+  if (status === 'badly-poisoned') f.badPoisonTurn = 1;
+  const text = {
+    burn: 'was burned', poison: 'was poisoned', 'badly-poisoned': 'was badly poisoned',
+    paralysis: 'was paralysed', sleep: 'fell asleep', freeze: 'was frozen solid',
+  }[status];
   events.push({ t: 'status', side, idx: state.sides[side].active, status });
   events.push({ t: 'msg', text: `${label(state, side)} ${text}!` });
 }
@@ -139,7 +154,8 @@ function doSwitch(state, side, idx, events) {
   const s = state.sides[side];
   const from = s.active;
   const old = s.team[from];
-  old.stages = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+  old.stages = zeroStages();
+  old.badPoisonTurn = 1;
   s.active = idx;
   s.activeSince = state.turn;
   const f = s.team[idx];
@@ -163,6 +179,16 @@ function doMove(state, side, move, events, movedFirst) {
     me.status = null;
     events.push({ t: 'status', side, idx: state.sides[side].active, status: null });
     events.push({ t: 'msg', text: `${label(state, side)} woke up!` });
+  }
+  // A frozen creature may thaw before its turn (and then acts); otherwise it can't move.
+  if (me.status === 'freeze') {
+    if (!state.rng.chance(b.freezeThawChancePercent)) {
+      events.push({ t: 'msg', text: `${label(state, side)} is frozen solid!` });
+      return;
+    }
+    me.status = null;
+    events.push({ t: 'status', side, idx: state.sides[side].active, status: null });
+    events.push({ t: 'msg', text: `${label(state, side)} thawed out!` });
   }
   if (me.flinched) {
     events.push({ t: 'msg', text: `${label(state, side)} flinched and couldn't move!` });
@@ -189,7 +215,8 @@ function doMove(state, side, move, events, movedFirst) {
     events.push({ t: 'msg', text: 'But there was no target!' });
     return;
   }
-  if (move.accuracy != null && !state.rng.chance(move.accuracy)) {
+  // Moves that can miss always draw one number here, whatever their hit chance.
+  if (move.accuracy != null && !state.rng.chance(hitChance(state, me, foe, move))) {
     events.push({ t: 'msg', text: 'It missed!' });
     return;
   }
@@ -219,8 +246,11 @@ function doMove(state, side, move, events, movedFirst) {
 
   for (const e of effects) {
     if (e.chance != null && e.chance < 100 && !state.rng.chance(e.chance)) continue;
-    if (e.type === 'status') applyStatus(state, foeSide, e.status, events, move.category === 'status');
-    else if (e.type === 'stage') applyStage(state, e.target === 'self' ? side : foeSide, e.stat, e.stages, events);
+    if (e.type === 'status') {
+      // A random status picks one of its options with the battle's random numbers, then lands as usual.
+      const status = e.status === RANDOM_STATUS ? state.rng.pick(e.options) : e.status;
+      applyStatus(state, foeSide, status, events, move.category === 'status');
+    } else if (e.type === 'stage') applyStage(state, e.target === 'self' ? side : foeSide, e.stat, e.stages, events);
     else if (e.type === 'recoil' && dealt > 0) {
       setHp(state, side, events, me.hp - Math.max(1, Math.floor((dealt * e.percent) / 100)));
       events.push({ t: 'msg', text: `${label(state, side)} was hurt by recoil!` });
@@ -269,16 +299,20 @@ export function runTurn(state, playerAction, foeAction, pickFoeSwitch) {
 
   movers.forEach((m, i) => doMove(state, m.side, m.move, events, i === 0 && movers.length > 1));
 
-  // End-of-turn damage from burn and poison.
+  // End-of-turn damage from burn and poison. A badly poisoned creature loses one more step
+  // each turn it stays in: 1 step at the end of its first turn, 2 at the second, and so on.
   const b = state.data.settings.battle;
   for (const side of ['player', 'foe']) {
     if (state.phase === 'over') break;
     const f = activeOf(state, side);
     if (f.hp <= 0) continue;
-    const pct = f.status === 'burn' ? b.burnDamagePercent : f.status === 'poison' ? b.poisonDamagePercent : 0;
+    let pct = 0;
+    if (f.status === 'burn') pct = b.burnDamagePercent;
+    else if (f.status === 'poison') pct = b.poisonDamagePercent;
+    else if (f.status === 'badly-poisoned') pct = b.badlyPoisonedStepPercent * f.badPoisonTurn++;
     if (!pct) continue;
     setHp(state, side, events, f.hp - Math.max(1, Math.floor((f.maxHp * pct) / 100)));
-    events.push({ t: 'msg', text: `${label(state, side)} was hurt by its ${f.status}!` });
+    events.push({ t: 'msg', text: `${label(state, side)} was hurt by its ${f.status === 'burn' ? 'burn' : 'poison'}!` });
     checkFaint(state, side, events);
   }
 

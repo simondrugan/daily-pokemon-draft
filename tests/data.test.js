@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readRaw, loadTestData, readFixtureRaw, loadFixtureData } from './helpers.js';
-import { validate, effectiveness, describeMove, UNSUPPORTED, isAttack, isSupportedEffect, hasHighCrit } from '../public/js/data.js';
+import { validate, effectiveness, describeMove, UNSUPPORTED, isAttack, isSupportedEffect, hasHighCrit, STATUSES, STAGE_KEYS } from '../public/js/data.js';
 
 // --- Checks on the shipped game data (public/data/) ---
 
@@ -53,15 +53,18 @@ test('validation reports mistakes in plain language', () => {
   assert.ok(errors.some((e) => e.includes('banana')));
 });
 
+const withEffects = (effects) => {
+  const raw = readFixtureRaw();
+  raw.moves.moves.push({ id: 'probe', name: 'Probe', type: 'normal', category: 'status', power: 0, accuracy: null, effects });
+  return validate(raw);
+};
+
 test('validation accepts every not-yet-supported name but still rejects made-up ones', () => {
-  const withEffects = (effects) => {
-    const raw = readFixtureRaw();
-    raw.moves.moves.push({ id: 'probe', name: 'Probe', type: 'normal', category: 'status', power: 0, accuracy: null, effects });
-    return validate(raw);
-  };
   for (const type of UNSUPPORTED.effects) assert.deepEqual(withEffects([{ type }]), [], `effect "${type}"`);
-  for (const status of UNSUPPORTED.statuses) assert.deepEqual(withEffects([{ type: 'status', status }]), [], `status "${status}"`);
-  for (const stat of UNSUPPORTED.stats) {
+  // Every status and every stage stat is supported now (#9), so only effect types remain unsupported.
+  assert.deepEqual(Object.keys(UNSUPPORTED), ['effects']);
+  for (const status of STATUSES) assert.deepEqual(withEffects([{ type: 'status', status }]), [], `status "${status}"`);
+  for (const stat of STAGE_KEYS) {
     assert.deepEqual(withEffects([{ type: 'stage', target: 'foe', stat, stages: -1 }]), [], `stat "${stat}"`);
   }
   assert.ok(withEffects([{ type: 'wobble' }]).some((e) => e.includes('unknown effect type "wobble"')));
@@ -96,7 +99,7 @@ test('high critical-hit chance is supported as an effect or as a flag, and is de
   assert.equal(hasHighCrit({ ...base, effects: [{ type: 'highCrit' }] }), true);
   assert.equal(hasHighCrit(base), false);
   const data = loadFixtureData();
-  assert.equal(describeMove(data.moveById['wail']), 'High critical-hit chance. Special effect (not in battle yet)');
+  assert.equal(describeMove(data.moveById['wail']), "High critical-hit chance. 30% chance to lower foe's Accuracy");
   // Every shipped move written with the highCrit effect is described as such.
   for (const m of loadTestData().moves.filter((x) => (x.effects || []).some((e) => e.type === 'highCrit'))) {
     assert.match(describeMove(m), /^High critical-hit chance|\. High critical-hit chance/, m.id);
@@ -148,8 +151,11 @@ test('every fixture move can be described, and unsupported effects are flagged b
     assert.equal(typeof text, 'string');
     assert.ok(!text.includes('undefined'), `${m.id}: "${text}"`);
   }
-  assert.equal(describeMove(data.moveById['fog-veil']), 'Special effect (not in battle yet)');
-  assert.equal(describeMove(data.moveById['rime-spray']), 'Special effect (not in battle yet)');
+  assert.equal(describeMove(data.moveById['fog-veil']), 'Raise own Evasion. Special effect (not in battle yet)');
+  assert.equal(describeMove(data.moveById['rime-spray']), '10% chance to freeze the foe');
+  assert.equal(describeMove(data.moveById['prism-arc']), '20% chance to burn, paralyse or freeze the foe');
+  assert.equal(describeMove({ category: 'status', effects: [{ type: 'status', status: 'badly-poisoned' }] }), 'Badly poison the foe');
+  assert.equal(describeMove({ category: 'status', effects: [{ type: 'stage', target: 'self', stat: 'evasion', stages: 2 }] }), 'Raise own Evasion sharply');
   assert.equal(describeMove(data.moveById['cinder-flick']), '10% chance to burn the foe');
   assert.equal(describeMove(data.moveById['mimic-dance']), '');
 });
@@ -157,4 +163,87 @@ test('every fixture move can be described, and unsupported effects are flagged b
 test('attacks with no power say their damage is not in battle yet', () => {
   assert.match(describeMove({ category: 'physical', power: null }), /Damage not in battle yet/);
   assert.doesNotMatch(describeMove({ category: 'physical', power: 50 }), /not in battle yet/);
+});
+
+// --- Ticket #9: freeze, badly poisoned, random status, accuracy and evasion ---
+
+test('freeze, badly-poisoned, random, accuracy and evasion are supported in battle', () => {
+  assert.ok(isSupportedEffect({ type: 'status', status: 'freeze' }));
+  assert.ok(isSupportedEffect({ type: 'status', status: 'badly-poisoned' }));
+  assert.ok(isSupportedEffect({ type: 'status', status: 'random', options: ['burn'] }));
+  assert.ok(isSupportedEffect({ type: 'stage', target: 'foe', stat: 'accuracy', stages: -1 }));
+  assert.ok(isSupportedEffect({ type: 'stage', target: 'self', stat: 'evasion', stages: 1 }));
+  assert.ok(!STATUSES.includes('random'), '"random" is not a status a creature can have');
+});
+
+// Reads moves.json directly, so it does not depend on settings.json.
+test('no shipped move has a status or stage effect that the battle skips', () => {
+  const skipped = [];
+  for (const m of readRaw().moves.moves) {
+    for (const e of m.effects || []) {
+      if (['status', 'stage'].includes(e.type) && !isSupportedEffect(e)) skipped.push(`${m.id}: ${JSON.stringify(e)}`);
+    }
+  }
+  assert.deepEqual(skipped, []);
+  // And the moves this ticket is about are described without "not in battle yet".
+  const byId = Object.fromEntries(readRaw().moves.moves.map((m) => [m.id, m]));
+  for (const id of ['toxic', 'blizzard', 'trinity-bolt', 'smokescreen', 'minimize', 'coil', 'defog']) {
+    assert.ok(byId[id], id);
+    assert.doesNotMatch(describeMove(byId[id]), /not in battle yet/, id);
+  }
+});
+
+test('a random status effect needs a non-empty list of real statuses as its options', () => {
+  const random = (extra) => withEffects([{ type: 'status', status: 'random', ...extra }]);
+  assert.deepEqual(random({ options: ['burn', 'paralysis', 'freeze'] }), []);
+  assert.deepEqual(random({ options: ['badly-poisoned', 'sleep'] }), []);
+  const needs = 'moves.json: move "probe" has a "random" status effect, so it needs "options": a list of the statuses it can pick from, such as ["burn", "paralysis", "freeze"]';
+  assert.deepEqual(random({}), [needs]);
+  assert.deepEqual(random({ options: [] }), [needs]);
+  assert.deepEqual(random({ options: 'burn' }), [needs]);
+  assert.ok(random({ options: ['burn', 'itchy'] }).some((e) => e.startsWith('moves.json: move "probe" random status "options" lists "itchy", which is not a status a creature can have')));
+  assert.ok(random({ options: ['burn', 'random'] }).some((e) => e.includes('lists "random", which is not a status a creature can have')));
+  assert.ok(random({ options: ['burn', 'burn'] }).some((e) => e.includes('lists a status twice')));
+});
+
+test('the new battle settings are required numbers in sensible ranges', () => {
+  const check = (battle) => {
+    const raw = readFixtureRaw();
+    Object.assign(raw.settings.battle, battle);
+    for (const [k, v] of Object.entries(battle)) if (v === undefined) delete raw.settings.battle[k];
+    return validate(raw);
+  };
+  assert.deepEqual(check({}), []);
+  assert.deepEqual(check({ freezeThawChancePercent: 100, badlyPoisonedStepPercent: 0.5, accuracyStageBase: 2 }), []);
+  for (const field of ['freezeThawChancePercent', 'badlyPoisonedStepPercent', 'accuracyStageBase']) {
+    const errors = check({ [field]: undefined });
+    assert.equal(errors.length, 1, errors.join('\n'));
+    assert.match(errors[0], new RegExp(`^settings\\.json: battle\\.${field} is missing; it must be `));
+  }
+  const bad = [
+    ['freezeThawChancePercent', 0], ['freezeThawChancePercent', 101], ['freezeThawChancePercent', '20'],
+    ['badlyPoisonedStepPercent', 0], ['badlyPoisonedStepPercent', -6], ['badlyPoisonedStepPercent', null],
+    ['accuracyStageBase', 0], ['accuracyStageBase', -3], ['accuracyStageBase', Infinity],
+  ];
+  for (const [field, value] of bad) {
+    const errors = check({ [field]: value });
+    assert.equal(errors.length, 1, `${field}=${value}: ${errors.join('\n')}`);
+    assert.ok(errors[0].startsWith(`settings.json: battle.${field} is ${JSON.stringify(value)}, but it must be `), errors[0]);
+  }
+  const raw = readFixtureRaw();
+  delete raw.settings.battle;
+  assert.ok(validate(raw).some((e) => e.startsWith('settings.json: the "battle" section is missing')));
+});
+
+test('statusImmunity accepts freeze and badly-poisoned, but not "random" or made-up statuses', () => {
+  const immunity = (extra) => {
+    const raw = readFixtureRaw();
+    Object.assign(raw.settings.statusImmunity, extra);
+    return validate(raw);
+  };
+  assert.deepEqual(immunity({ freeze: ['water'], 'badly-poisoned': ['rock', 'fire'] }), []);
+  assert.ok(immunity({ random: ['fire'] }).some((e) => e.startsWith('settings.json: statusImmunity cannot list "random"')));
+  assert.ok(immunity({ frozen: ['water'] }).some((e) => e.startsWith('settings.json: statusImmunity has unknown status "frozen"')));
+  assert.ok(immunity({ freeze: ['ice'] }).some((e) => e === 'settings.json: statusImmunity.freeze lists unknown type "ice"'));
+  assert.ok(immunity({ freeze: 'water' }).some((e) => e.startsWith('settings.json: statusImmunity.freeze must be a list of types')));
 });
