@@ -1,10 +1,12 @@
 // Loads the JSON config files and checks them for mistakes.
-// Everything about types, moves, creatures and the champion lives in /data.
+// Everything about types, moves, creatures and the opponents lives in /data.
 
 export const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
 export const STAGE_STATS = ['atk', 'def', 'spa', 'spd', 'spe'];
 export const STATUSES = ['burn', 'poison', 'paralysis', 'sleep'];
 export const CATEGORIES = ['physical', 'special', 'status'];
+// Difficulty labels an opponent in opponents.json can have, easiest first.
+export const DIFFICULTIES = ['easy', 'medium', 'hard'];
 const EFFECT_TYPES = ['status', 'stage', 'recoil', 'drain', 'heal', 'flinch', 'highCrit'];
 
 // NOT YET SUPPORTED IN BATTLE.
@@ -49,7 +51,7 @@ export const isAttack = (move) => !!move && move.category !== 'status' && move.p
 export const canBeDrafted = (creature, moveById) =>
   (creature.movePool || []).some((id) => isAttack(moveById[id]));
 
-export const FILES = ['types', 'moves', 'creatures', 'champion', 'settings'];
+export const FILES = ['types', 'moves', 'creatures', 'opponents', 'settings'];
 
 export async function loadData(base = 'data/') {
   const raw = {};
@@ -84,7 +86,9 @@ export function buildData(raw) {
     moveById: byId(raw.moves.moves),
     creatures: raw.creatures.creatures,
     creatureById: byId(raw.creatures.creatures),
-    champion: raw.champion,
+    opponents: raw.opponents.opponents,
+    // No prototype, so a lookup such as opponentById['constructor'] gives undefined.
+    opponentById: Object.assign(Object.create(null), byId(raw.opponents.opponents)),
     settings: raw.settings,
   };
 }
@@ -182,17 +186,51 @@ export function validate(raw) {
     for (const t of list) if (!typeIds.has(t)) errors.push(`settings.json: statusImmunity.${status} lists unknown type "${t}"`);
   }
 
-  const team = raw.champion.team || [];
-  if (!team.length) errors.push('champion.json: team is empty');
-  for (const slot of team) {
-    if (!creatureIds.has(slot.creature)) errors.push(`champion.json: unknown creature "${slot.creature}"`);
-    if (!slot.moves || !slot.moves.length) errors.push(`champion.json: "${slot.creature}" has no moves`);
-    for (const m of slot.moves || []) if (!moveIds.has(m)) errors.push(`champion.json: "${slot.creature}" has unknown move "${m}"`);
-  }
+  errors.push(...validateOpponents(raw.opponents, creatureIds, moveIds));
   return errors;
 }
 
-// The "ai" section of settings.json: how readily the champion switches out of a bad matchup.
+// opponents.json: the list of opponents the player can face. Errors about one opponent name it.
+function validateOpponents(file, creatureIds, moveIds) {
+  const list = file.opponents;
+  if (!Array.isArray(list) || !list.length) return ['opponents.json: "opponents" needs at least one opponent'];
+  const errors = [];
+  const seen = new Set();
+  list.forEach((o, i) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) {
+      errors.push(`opponents.json: opponent ${i + 1} must be written in { } with id, name, intro, difficulty, statMultiplier and team`);
+      return;
+    }
+    const text = (v) => (typeof v === 'string' && v.trim() ? v : '');
+    const who = text(o.name) ? `"${o.name}"` : text(o.id) ? `"${o.id}"` : `opponent ${i + 1}`;
+    const at = `opponents.json: ${who}`;
+    if (!text(o.id)) errors.push(`${at} has no id`);
+    else if (seen.has(o.id)) errors.push(`opponents.json: two opponents have the id "${o.id}"; each id must be different`);
+    seen.add(o.id);
+    if (!text(o.name)) errors.push(`${at} has no name`);
+    if (o.intro !== undefined && typeof o.intro !== 'string') errors.push(`${at} has intro ${JSON.stringify(o.intro)}, but it must be text in quotes (or left out)`);
+    if (!DIFFICULTIES.includes(o.difficulty)) errors.push(`${at} has difficulty ${JSON.stringify(o.difficulty)}, but it must be one of ${DIFFICULTIES.map((d) => `"${d}"`).join(', ')}`);
+    if (!(typeof o.statMultiplier === 'number' && Number.isFinite(o.statMultiplier) && o.statMultiplier > 0)) errors.push(`${at} has statMultiplier ${JSON.stringify(o.statMultiplier)}, but it must be a number above 0 (1.0 is an even fight)`);
+    const team = Array.isArray(o.team) ? o.team : [];
+    if (!team.length) errors.push(`${at} team is empty`);
+    team.forEach((slot, n) => {
+      if (!slot || typeof slot !== 'object' || Array.isArray(slot)) {
+        errors.push(`${at} team slot ${n + 1} must be written in { } with "creature" and "moves"`);
+        return;
+      }
+      if (!creatureIds.has(slot.creature)) errors.push(`${at} has unknown creature "${slot.creature}"`);
+      if (!Array.isArray(slot.moves)) {
+        errors.push(`${at} creature "${slot.creature}" moves must be a list in [ ], for example ["bite", "tackle"]`);
+        return;
+      }
+      if (!slot.moves.length) errors.push(`${at} creature "${slot.creature}" has no moves`);
+      for (const m of slot.moves) if (!moveIds.has(m)) errors.push(`${at} has unknown move "${m}"`);
+    });
+  });
+  return errors;
+}
+
+// The "ai" section of settings.json: how readily an opponent switches out of a bad matchup.
 const AI_FIELDS = {
   switchEagerness: { check: (v) => v >= 0 && v <= 100, need: 'a percent from 0 to 100 (0 turns switching off)' },
   switchMinMargin: { check: (v) => v >= 0, need: 'a number of 0 or more' },

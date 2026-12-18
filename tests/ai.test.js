@@ -9,11 +9,13 @@ import { makeRng } from '../public/js/rng.js';
 
 const data = loadFixtureData();
 
-// Fixture data with a different champion team and AI settings.
-// statMultiplier is low so the champion's attacks do not knock out the test creatures.
+// Starts a battle against the first opponent in d.opponents.
+const start = (d, playerTeam, seed) => createBattle(d, playerTeam, seed, d.opponents[0]);
+// Fixture data with a different opponent team and AI settings.
+// statMultiplier is low so the opponent's attacks do not knock out the test creatures.
 const setup = (teamSlots, ai = {}) => ({
   ...data,
-  champion: { ...data.champion, statMultiplier: 0.5, team: teamSlots },
+  opponents: [{ ...data.opponents[0], statMultiplier: 0.5, team: teamSlots }],
   settings: { ...data.settings, ai: { ...data.settings.ai, ...ai } },
 });
 const eager = { switchEagerness: 100, switchMinMargin: 1, switchCooldownTurns: 0 };
@@ -35,7 +37,7 @@ const drawsAfter = (seed, n) => {
 };
 
 test('the matchup score is shared by the voluntary switch and the faint replacement', () => {
-  const state = createBattle(setup([ember, sprout]), [playerPuddle], 1);
+  const state = start(setup([ember, sprout]), [playerPuddle], 1);
   const foe = activeOf(state, 'player');
   // Emberkit: best attack 0.5, takes 2 from water, full HP.
   assert.equal(matchupScore(data, state.sides.foe.team[0], foe), 0.5 - 2 + 0.5);
@@ -45,7 +47,7 @@ test('the matchup score is shared by the voluntary switch and the faint replacem
 });
 
 test('the champion switches out of a bad matchup to a clearly better creature', () => {
-  const state = createBattle(setup([ember, copy, sprout], eager), [playerPuddle], 3);
+  const state = start(setup([ember, copy, sprout], eager), [playerPuddle], 3);
   const action = chooseAction(state, 'foe');
   assert.deepEqual(action, { type: 'switch', index: 2 });
   const events = runTurn(state, rest, action, chooseSwitch);
@@ -59,7 +61,7 @@ test('the champion switches out of a bad matchup to a clearly better creature', 
 test('the champion stays in when it has a super-effective attack', () => {
   const zappy = { creature: 'emberkit', moves: ['cinder-flick', 'volt-pulse'] };
   for (let seed = 0; seed < 30; seed++) {
-    const state = createBattle(setup([zappy, sprout], eager), [playerPuddle], seed);
+    const state = start(setup([zappy, sprout], eager), [playerPuddle], seed);
     assert.equal(chooseAction(state, 'foe').type, 'move', `seed ${seed}`);
     assert.equal(state.rng.next(), drawsAfter(seed, 2), 'no extra random number drawn');
   }
@@ -67,26 +69,26 @@ test('the champion stays in when it has a super-effective attack', () => {
 
 test('the champion stays in when it is not weak to the player\'s creature', () => {
   // Emberkit against Sproutle: not weak, so it never considers switching.
-  const state = createBattle(setup([ember, puddle], eager), [{ creature: 'sproutle', moves: ['mimic-dance'] }], 4);
+  const state = start(setup([ember, puddle], eager), [{ creature: 'sproutle', moves: ['mimic-dance'] }], 4);
   assert.equal(chooseAction(state, 'foe').type, 'move');
 });
 
 test('the champion stays in when no benched creature is clearly better', () => {
   // Copyclay scores -0.5 against water, Emberkit -1: better, but not by the margin of 1.
   for (let seed = 0; seed < 30; seed++) {
-    const state = createBattle(setup([ember, copy], eager), [playerPuddle], seed);
+    const state = start(setup([ember, copy], eager), [playerPuddle], seed);
     assert.equal(chooseAction(state, 'foe').type, 'move', `seed ${seed}`);
     assert.equal(state.rng.next(), drawsAfter(seed, 2), 'no extra random number drawn');
   }
   // With no margin required, the same bench is good enough.
-  const state = createBattle(setup([ember, copy], { ...eager, switchMinMargin: 0 }), [playerPuddle], 1);
+  const state = start(setup([ember, copy], { ...eager, switchMinMargin: 0 }), [playerPuddle], 1);
   assert.deepEqual(chooseAction(state, 'foe'), { type: 'switch', index: 1 });
 });
 
 test('with a margin of 0 the champion never swaps for an equally placed creature', () => {
   // Two identical Emberkits score the same against water, so switching would gain nothing.
   for (let seed = 0; seed < 30; seed++) {
-    const state = createBattle(setup([ember, ember], { ...eager, switchMinMargin: 0 }), [playerPuddle], seed);
+    const state = start(setup([ember, ember], { ...eager, switchMinMargin: 0 }), [playerPuddle], seed);
     assert.equal(matchupScore(data, state.sides.foe.team[0], activeOf(state, 'player')),
       matchupScore(data, state.sides.foe.team[1], activeOf(state, 'player')));
     assert.equal(chooseAction(state, 'foe').type, 'move', `seed ${seed}`);
@@ -96,14 +98,14 @@ test('with a margin of 0 the champion never swaps for an equally placed creature
 
 test('the champion never switches with eagerness 0, and draws the same random numbers as before', () => {
   for (let seed = 0; seed < 30; seed++) {
-    const state = createBattle(setup([ember, sprout], { ...eager, switchEagerness: 0 }), [playerPuddle], seed);
+    const state = start(setup([ember, sprout], { ...eager, switchEagerness: 0 }), [playerPuddle], seed);
     assert.equal(chooseAction(state, 'foe').type, 'move');
     assert.equal(state.rng.next(), drawsAfter(seed, 2));
   }
 });
 
 test('the champion never switches when its active creature is the only one left', () => {
-  const state = createBattle(setup([ember, sprout], eager), [playerPuddle], 2);
+  const state = start(setup([ember, sprout], eager), [playerPuddle], 2);
   state.sides.foe.team[1].hp = 0;
   assert.equal(chooseAction(state, 'foe').type, 'move');
   assert.equal(state.rng.next(), drawsAfter(2, 2));
@@ -112,7 +114,7 @@ test('the champion never switches when its active creature is the only one left'
 test('switchEagerness is the chance of switching when a switch is worthwhile', () => {
   let switched = 0;
   for (let seed = 0; seed < 300; seed++) {
-    const state = createBattle(setup([ember, sprout], { ...eager, switchEagerness: 60 }), [playerPuddle], seed);
+    const state = start(setup([ember, sprout], { ...eager, switchEagerness: 60 }), [playerPuddle], seed);
     const action = chooseAction(state, 'foe');
     // The first random number of the battle is the eagerness roll.
     assert.equal(action.type === 'switch', makeRng(seed).next() < 0.6, `seed ${seed}`);
@@ -125,7 +127,7 @@ test('switchEagerness is the chance of switching when a switch is worthwhile', (
 test('the player side never switches voluntarily', () => {
   // The player's Emberkit is in the same bad matchup against the champion's Puddlefin.
   for (let seed = 0; seed < 30; seed++) {
-    const state = createBattle(setup([puddle], eager), [ember, sprout], seed);
+    const state = start(setup([puddle], eager), [ember, sprout], seed);
     assert.equal(chooseAction(state, 'player').type, 'move');
     assert.equal(state.rng.next(), drawsAfter(seed, 2));
   }
@@ -133,7 +135,7 @@ test('the player side never switches voluntarily', () => {
 
 test('a creature must stay in for switchCooldownTurns turns, so the champion does not switch back and forth', () => {
   const d = setup([ember, sprout, puddle], { ...eager, switchCooldownTurns: 2 });
-  const state = createBattle(d, [playerPuddle, playerEmber], 8);
+  const state = start(d, [playerPuddle, playerEmber], 8);
   const plan = [rest, rest, rest, { type: 'switch', index: 1 }, rest, rest, rest, rest];
   const foeActions = [];
   for (const playerAction of plan) {
@@ -151,7 +153,7 @@ test('a creature must stay in for switchCooldownTurns turns, so the champion doe
 });
 
 test('the turn a creature came in is tracked for faint replacements and player switches too', () => {
-  const state = createBattle(setup([ember, sprout], eager), [playerPuddle, playerEmber], 1);
+  const state = start(setup([ember, sprout], eager), [playerPuddle, playerEmber], 1);
   assert.equal(turnsActive(state, 'player'), 0);
   runTurn(state, rest, rest, chooseSwitch);
   const chosen = runTurn(state, { type: 'switch', index: 1 }, rest, chooseSwitch);
@@ -167,7 +169,7 @@ test('the turn a creature came in is tracked for faint replacements and player s
 });
 
 test('a player replacement after a faint has no "from"', () => {
-  const state = createBattle(setup([puddle]), [playerEmber, playerPuddle], 1);
+  const state = start(setup([puddle]), [playerEmber, playerPuddle], 1);
   state.sides.player.team[0].hp = 0;
   state.phase = 'forceSwitch';
   assert.deepEqual(forceSwitch(state, 1).filter((e) => e.t === 'switch'), [{ t: 'switch', side: 'player', idx: 1 }]);
@@ -175,7 +177,7 @@ test('a player replacement after a faint has no "from"', () => {
 
 function playFull(d, seed) {
   const team = generateDraft(d, seed).map((round) => round[0]);
-  const state = createBattle(d, team, seed);
+  const state = start(d, team, seed);
   const log = [];
   const foeSwitchTurns = [];
   let guard = 0;

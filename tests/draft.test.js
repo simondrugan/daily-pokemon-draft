@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTestData, loadFixtureData } from './helpers.js';
-import { generateDraft, rollMoves, dailySeed, teamCoverage, defensiveProfile } from '../public/js/draft.js';
+import { generateDraft, rollMoves, dailySeed, dailyOpponent, teamCoverage, defensiveProfile } from '../public/js/draft.js';
 import { isAttack, canBeDrafted } from '../public/js/data.js';
 import { makeRng } from '../public/js/rng.js';
 
@@ -36,6 +36,28 @@ test('the same seed always gives the same draft', () => {
   assert.notDeepEqual(generateDraft(fixture, 123), generateDraft(fixture, 124));
   assert.equal(dailySeed('2026-01-01'), dailySeed('2026-01-01'));
   assert.notEqual(dailySeed('2026-01-01'), dailySeed('2026-01-02'));
+});
+
+test('dailySeed is unchanged by the daily opponent (recorded before opponents.json existed)', () => {
+  assert.equal(dailySeed('2026-01-01'), 866986480);
+  assert.equal(dailySeed('2026-12-18'), 70075798);
+});
+
+test('the daily opponent is the same all day and every opponent comes up within 60 days', () => {
+  assert.equal(fixture.opponents.length, 2);
+  assert.equal(dailyOpponent(fixture, '2026-03-14'), dailyOpponent(fixture, '2026-03-14'));
+  const seen = new Set();
+  const day = new Date(Date.UTC(2026, 0, 1));
+  for (let i = 0; i < 60; i++) {
+    const date = new Date(day.getTime() + i * 86400000).toISOString().slice(0, 10);
+    const o = dailyOpponent(fixture, date);
+    assert.ok(fixture.opponents.includes(o), date);
+    seen.add(o.id);
+  }
+  assert.deepEqual([...seen].sort(), fixture.opponents.map((o) => o.id).sort());
+  // The shipped data always gives one of its own opponents.
+  const shipped = loadTestData();
+  assert.ok(shipped.opponents.includes(dailyOpponent(shipped)));
 });
 
 test('fixture drafts have the configured shape, no repeats, and usable move sets', () => {

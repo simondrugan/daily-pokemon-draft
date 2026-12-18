@@ -9,14 +9,16 @@ import { makeRng } from '../public/js/rng.js';
 const data = loadFixtureData();
 const team = (d, seed) => generateDraft(d, seed).map((round) => round[0]);
 
-// The fixture data with a different champion team, for testing one move at a time.
-const withChampion = (teamSlots) => ({ ...data, champion: { ...data.champion, team: teamSlots } });
+// Starts a battle against the first opponent in d.opponents (the fixture's "Champion Test").
+const start = (d, playerTeam, seed) => createBattle(d, playerTeam, seed, d.opponents[0]);
+// The fixture data with a different opponent team, for testing one move at a time.
+const withChampion = (teamSlots) => ({ ...data, opponents: [{ ...data.opponents[0], team: teamSlots }] });
 const idle = withChampion([{ creature: 'copyclay', moves: ['mimic-dance'] }]);
 const msgs = (events) => events.filter((e) => e.t === 'msg').map((e) => e.text);
 const snapshot = (f) => JSON.stringify({ hp: f.hp, stages: f.stages, status: f.status });
 
 test('super-effective hits do double damage and same-type attacks get a bonus', () => {
-  const state = createBattle(data, [{ creature: 'puddlefin', moves: ['tide-pulse', 'volt-pulse'] }], 1);
+  const state = start(data, [{ creature: 'puddlefin', moves: ['tide-pulse', 'volt-pulse'] }], 1);
   const me = activeOf(state, 'player');
   const fire = { ...me, types: ['fire'] };
   const neutral = { ...me, types: ['normal'] };
@@ -37,7 +39,7 @@ test('stat stages scale symmetrically', () => {
 
 test('a status move with only unsupported effects (or none) says "But nothing happened!" and changes nothing', () => {
   for (const moveId of ['fog-veil', 'mimic-dance']) {
-    const state = createBattle(idle, [{ creature: 'wispling', moves: [moveId] }], 7);
+    const state = start(idle, [{ creature: 'wispling', moves: [moveId] }], 7);
     const before = [snapshot(activeOf(state, 'player')), snapshot(activeOf(state, 'foe'))];
     const events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
     const text = msgs(events);
@@ -57,7 +59,7 @@ test('a status move with only unsupported effects (or none) says "But nothing ha
 });
 
 test('an attack with no power deals no damage and still runs its effects; with none it says "But nothing happened!"', () => {
-  const state = createBattle(idle, [{ creature: 'sproutle', moves: ['hurl-gamble', 'echo-back'] }], 3);
+  const state = start(idle, [{ creature: 'sproutle', moves: ['hurl-gamble', 'echo-back'] }], 3);
   const me = activeOf(state, 'player');
   const foe = activeOf(state, 'foe');
   for (const id of ['hurl-gamble', 'echo-back']) {
@@ -84,7 +86,7 @@ test('an attack with no power deals no damage and still runs its effects; with n
 });
 
 test('"But nothing happened!" comes after the accuracy roll, so it draws the same random numbers', () => {
-  const state = createBattle(idle, [{ creature: 'sproutle', moves: ['echo-back'] }], 21);
+  const state = start(idle, [{ creature: 'sproutle', moves: ['echo-back'] }], 21);
   runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
   // Two speed-tie rolls, then Echo Back's accuracy roll. Mimic Dance never misses, so draws nothing.
   const rng = makeRng(21);
@@ -94,7 +96,7 @@ test('"But nothing happened!" comes after the accuracy roll, so it draws the sam
   // A miss still says "It missed!" rather than "But nothing happened!".
   const shaky = { ...data.moveById['echo-back'], id: 'echo-shaky', accuracy: 1 };
   const d = { ...idle, moveById: { ...idle.moveById, 'echo-shaky': shaky } };
-  const s2 = createBattle(d, [{ creature: 'sproutle', moves: ['echo-shaky'] }], 21);
+  const s2 = start(d, [{ creature: 'sproutle', moves: ['echo-shaky'] }], 21);
   const text = msgs(runTurn(s2, { type: 'move', index: 0 }, { type: 'move', index: 0 }));
   assert.equal(text[text.indexOf('Your Sproutle used Echo Back!') + 1], 'It missed!');
 });
@@ -103,7 +105,7 @@ test('an attack with no power against an immune type does not affect it and skip
   // Normal moves do not affect ghost types.
   const ghostIdle = withChampion([{ creature: 'wispling', moves: ['mimic-dance'] }]);
   for (const id of ['hurl-gamble', 'echo-back']) {
-    const state = createBattle(ghostIdle, [{ creature: 'sproutle', moves: [id] }], 5);
+    const state = start(ghostIdle, [{ creature: 'sproutle', moves: [id] }], 5);
     const me = activeOf(state, 'player');
     const events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
     const text = msgs(events);
@@ -125,7 +127,7 @@ test('high critical-hit chance works as an effect exactly like the move-level fl
   let highCrits = 0;
   for (let seed = 0; seed < 400; seed++) {
     const run = (move) => {
-      const state = createBattle(data, [{ creature: 'wispling', moves: ['wail'] }], seed);
+      const state = start(data, [{ creature: 'wispling', moves: ['wail'] }], seed);
       const r = calcDamage(state, activeOf(state, 'player'), activeOf(state, 'foe'), move);
       return { ...r, next: state.rng.next() };
     };
@@ -145,7 +147,7 @@ test('high critical-hit chance works as an effect exactly like the move-level fl
 test('the AI values stage changes only when they help it', async () => {
   const pick = (moves, seed) => {
     const d = withChampion([{ creature: 'duoduck', moves }]);
-    const state = createBattle(d, [{ creature: 'sproutle', moves: ['bonk'] }], seed);
+    const state = start(d, [{ creature: 'sproutle', moves: ['bonk'] }], seed);
     return chooseAction(state).index;
   };
   for (let seed = 0; seed < 50; seed++) {
@@ -159,7 +161,7 @@ test('the AI values stage changes only when they help it', async () => {
     effects: [{ type: 'stage', target: 'self', stat: 'def', stages: -1 }] };
   const d = withChampion([{ creature: 'duoduck', moves: ['mimic-dance', 'slump'] }]);
   const dd = { ...d, moveById: { ...d.moveById, slump: selfDrop } };
-  const state = createBattle(dd, [{ creature: 'sproutle', moves: ['bonk'] }], 1);
+  const state = start(dd, [{ creature: 'sproutle', moves: ['bonk'] }], 1);
   assert.equal(chooseAction(state).index, 0, 'lowering its own stat is worth nothing');
 });
 
@@ -168,7 +170,7 @@ test('unsupported effects on an attack are skipped without drawing random number
   const plain = { ...data.moveById['rime-spray'], id: 'rime-plain', effects: [] };
   const variant = { ...idle, moveById: { ...idle.moveById, 'rime-plain': plain } };
   const play = (d, moveId) => {
-    const state = createBattle(d, [{ creature: 'puddlefin', moves: [moveId] }], 11);
+    const state = start(d, [{ creature: 'puddlefin', moves: [moveId] }], 11);
     const log = [];
     for (let i = 0; i < 4 && state.phase === 'choose'; i++) log.push(runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 }));
     // The two copies have different ids, so compare 'move' events without the id.
@@ -190,7 +192,7 @@ const moveEvents = (events) => events.filter((e) => e.t === 'move');
 
 test('using a move emits a "move" event with side, active index and move id, just before "used"', () => {
   const d = withChampion([{ creature: 'duoduck', moves: ['mimic-dance'] }, { creature: 'copyclay', moves: ['mimic-dance'] }]);
-  const state = createBattle(d, [{ creature: 'sproutle', moves: ['bonk'] }, { creature: 'wispling', moves: ['fog-veil', 'wail'] }], 4);
+  const state = start(d, [{ creature: 'sproutle', moves: ['bonk'] }, { creature: 'wispling', moves: ['fog-veil', 'wail'] }], 4);
   runTurn(state, { type: 'switch', index: 1 }, { type: 'move', index: 0 });
   const events = runTurn(state, { type: 'move', index: 1 }, { type: 'move', index: 0 });
   assert.deepEqual(moveEvents(events).sort((a, b) => a.side.localeCompare(b.side)), [
@@ -207,7 +209,7 @@ test('using a move emits a "move" event with side, active index and move id, jus
 
 test('a move that misses still emits a "move" event', () => {
   const shaky = { ...data.moveById['bonk'], id: 'bonk-shaky', accuracy: 1 };
-  const state = createBattle(withMove(idle, shaky), [{ creature: 'sproutle', moves: ['bonk-shaky'] }], 21);
+  const state = start(withMove(idle, shaky), [{ creature: 'sproutle', moves: ['bonk-shaky'] }], 21);
   const events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
   assert.ok(msgs(events).includes('It missed!'));
   assert.deepEqual(moveEvents(events).find((e) => e.side === 'player'), { t: 'move', side: 'player', idx: 0, move: 'bonk-shaky' });
@@ -216,7 +218,7 @@ test('a move that misses still emits a "move" event', () => {
 test('no "move" event when the creature flinches, is fully paralysed or is asleep', () => {
   // Flinch: the fast foe always flinches the slow player.
   const fast = withMove(withChampion([{ creature: 'sparkit', moves: ['test-flinch'] }]), flinchMove);
-  let state = createBattle(fast, [{ creature: 'pebblet', moves: ['bonk'] }], 2);
+  let state = start(fast, [{ creature: 'pebblet', moves: ['bonk'] }], 2);
   let events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
   assert.ok(msgs(events).includes("Your Pebblet flinched and couldn't move!"));
   assert.deepEqual(moveEvents(events), [{ t: 'move', side: 'foe', idx: 0, move: 'test-flinch' }]);
@@ -224,14 +226,14 @@ test('no "move" event when the creature flinches, is fully paralysed or is aslee
   // Full paralysis, made certain through the setting.
   const b = data.settings.battle;
   const stuck = { ...idle, settings: { ...idle.settings, battle: { ...b, paralysisSkipChancePercent: 100 } } };
-  state = createBattle(stuck, [{ creature: 'sproutle', moves: ['bonk'] }], 3);
+  state = start(stuck, [{ creature: 'sproutle', moves: ['bonk'] }], 3);
   activeOf(state, 'player').status = 'paralysis';
   events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
   assert.ok(msgs(events).includes("Your Sproutle is paralysed! It can't move!"));
   assert.ok(!moveEvents(events).some((e) => e.side === 'player'));
 
   // Asleep.
-  state = createBattle(idle, [{ creature: 'sproutle', moves: ['bonk'] }], 3);
+  state = start(idle, [{ creature: 'sproutle', moves: ['bonk'] }], 3);
   Object.assign(activeOf(state, 'player'), { status: 'sleep', sleepTurns: 2 });
   events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
   assert.ok(msgs(events).includes('Your Sproutle is fast asleep.'));
@@ -245,7 +247,7 @@ test('"move" events name a known move, match the "used" messages, and seeded bat
   // switching has its own tests in ai.test.js.
   const noSwitching = { ...data, settings: { ...data.settings, ai: { ...data.settings.ai, switchEagerness: 0 } } };
   [1, 2, 3, 4, 5].forEach((seed, n) => {
-    const s = createBattle(noSwitching, team(data, seed), seed);
+    const s = start(noSwitching, team(data, seed), seed);
     let i = 0;
     while (s.phase !== 'over' && i < 300) {
       if (s.phase === 'forceSwitch') { forceSwitch(s, living(s, 'player')[0]); continue; }
@@ -261,14 +263,39 @@ test('"move" events name a known move, match the "used" messages, and seeded bat
 });
 
 test('the champion keeps its fixed moves, even a creature with no attack', () => {
-  const state = createBattle(data, team(data, 1), 1);
-  data.champion.team.forEach((slot, i) => assert.deepEqual(state.sides.foe.team[i].moves, slot.moves));
+  const state = start(data, team(data, 1), 1);
+  data.opponents[0].team.forEach((slot, i) => assert.deepEqual(state.sides.foe.team[i].moves, slot.moves));
+});
+
+test('createBattle needs an opponent and builds the foe side from it', () => {
+  assert.throws(() => createBattle(data, team(data, 1), 1), /needs an opponent/);
+  const hiker = data.opponentById['test-hiker'];
+  const state = createBattle(data, team(data, 1), 1, hiker);
+  assert.equal(state.sides.foe.name, 'Hiker Test');
+  assert.deepEqual(state.sides.foe.team.map((f) => f.id), hiker.team.map((s) => s.creature));
+  // Its statMultiplier (0.9) scales the stats, compared with the same creature at 1.0.
+  const plain = createBattle(withChampion(hiker.team), [], 1, { ...hiker, statMultiplier: 1 });
+  assert.ok(state.sides.foe.team[0].maxHp < plain.sides.foe.team[0].maxHp);
+});
+
+test('battles against Champion Sable on the shipped data end exactly as before opponents.json', () => {
+  // Winner, turns and next random number per seed, recorded on main when Sable lived in champion.json.
+  const before = [['player', 23, 449679274], ['player', 30, 602824494], ['foe', 21, 927200895], ['foe', 19, 650510937], ['foe', 20, 558182977]];
+  const shipped = loadTestData();
+  [1, 2, 3, 4, 5].forEach((seed, n) => {
+    const s = createBattle(shipped, team(shipped, seed), seed, shipped.opponentById.sable);
+    while (s.phase !== 'over') {
+      if (s.phase === 'forceSwitch') { forceSwitch(s, chooseSwitch(s, 'player')); continue; }
+      runTurn(s, chooseAction(s, 'player'), chooseAction(s, 'foe'), chooseSwitch);
+    }
+    assert.deepEqual([s.winner, s.turn, Math.floor(s.rng.next() * 1e9)], before[n], `seed ${seed}`);
+  });
 });
 
 test('battles are deterministic for a given seed and actions', () => {
   for (const d of [data, loadTestData()]) {
     const run = () => {
-      const s = createBattle(d, team(d, 5), 99);
+      const s = start(d, team(d, 5), 99);
       const log = [];
       for (let i = 0; i < 8 && s.phase === 'choose'; i++) {
         log.push(runTurn(s, { type: 'move', index: i % activeOf(s, 'player').moves.length }, chooseAction(s), chooseSwitch));
@@ -279,13 +306,13 @@ test('battles are deterministic for a given seed and actions', () => {
   }
 });
 
-function playRandomBattles(d, count) {
+function playRandomBattles(d, count, opponent = d.opponents[0]) {
   for (let seed = 0; seed < count; seed++) {
     const rng = makeRng(seed + 1000);
-    const state = createBattle(d, team(d, seed), seed);
+    const state = createBattle(d, team(d, seed), seed, opponent);
     let guard = 0;
     while (state.phase !== 'over') {
-      assert.ok(++guard < 2000, `battle ${seed} did not finish`);
+      assert.ok(++guard < 2000, `battle ${seed} vs ${opponent.id} did not finish`);
       if (state.phase === 'forceSwitch') {
         forceSwitch(state, rng.pick(living(state, 'player')));
         continue;
@@ -313,11 +340,13 @@ test('random battles always finish with a winner and consistent state', () => {
   playRandomBattles(data, 300);
 });
 
-test('random battles on the shipped data finish without errors', () => {
-  playRandomBattles(loadTestData(), 100);
+test('random battles on the shipped data finish without errors against every opponent', () => {
+  const shipped = loadTestData();
+  assert.ok(shipped.opponentById.sable, 'Champion Sable is shipped');
+  for (const opponent of shipped.opponents) playRandomBattles(shipped, 100, opponent);
 });
 
 test('a switch cannot target a fainted creature or the active one', () => {
-  const state = createBattle(data, team(data, 1), 1);
+  const state = start(data, team(data, 1), 1);
   assert.throws(() => runTurn(state, { type: 'switch', index: 0 }, { type: 'move', index: 0 }));
 });

@@ -1,5 +1,5 @@
 // Headless end-to-end test of the whole game flow on the SHIPPED data in public/data/:
-// load and validate -> generate a draft -> pick a team -> battle the champion to the end.
+// load and validate -> generate a draft -> pick a team -> battle each opponent to the end.
 // No browser and no dependencies. Unlike tests/engine.test.js (rule tests on the fixture,
 // plus a quick random-battle smoke test), this mirrors what public/js/app.js does step by step,
 // with several draft strategies and player policies, and checks the event stream the UI plays.
@@ -105,12 +105,12 @@ function checkHp(state, where) {
 }
 
 // Plays one whole game. Returns the event log and the final state.
-function playGame(seed, strategy, policy) {
+function playGame(seed, strategy, policy, opponent) {
   const rng = makeRng(hashString(`player:${seed}:${strategy}:${policy}`));
   const { team } = draftTeam(seed, strategy, rng);
   // app.js seeds the battle with hashString('battle:' + seed + ':' + Date.now()); a fixed stamp here.
-  const state = createBattle(data, team, hashString('battle:' + seed + ':0'));
-  const tag = `seed ${seed}, draft "${strategy}", player "${policy}"`;
+  const state = createBattle(data, team, hashString('battle:' + seed + ':0'), opponent);
+  const tag = `seed ${seed}, draft "${strategy}", player "${policy}", vs ${opponent.id}`;
   const log = [];
   checkHp(state, `${tag}, start`);
   while (state.phase !== 'over') {
@@ -161,17 +161,19 @@ test('the shipped data passes validation and drafts are full and deterministic',
 
 test('full games on the shipped data finish with a winner, valid events and a repeatable log', () => {
   const results = { player: 0, foe: 0 };
-  for (const seed of SEEDS) {
-    for (const strategy of Object.keys(DRAFT_STRATEGIES)) {
-      for (const policy of ['random', 'best']) {
-        const first = playGame(seed, strategy, policy);
-        const again = playGame(seed, strategy, policy);
-        assert.equal(again.log, first.log, `seed ${seed}, draft "${strategy}", player "${policy}": replay differs`);
-        results[first.state.winner]++;
+  for (const opponent of data.opponents) {
+    for (const seed of SEEDS) {
+      for (const strategy of Object.keys(DRAFT_STRATEGIES)) {
+        for (const policy of ['random', 'best']) {
+          const first = playGame(seed, strategy, policy, opponent);
+          const again = playGame(seed, strategy, policy, opponent);
+          assert.equal(again.log, first.log, `seed ${seed}, draft "${strategy}", player "${policy}", vs ${opponent.id}: replay differs`);
+          results[first.state.winner]++;
+        }
       }
     }
   }
-  assert.equal(results.player + results.foe, SEEDS.length * 3 * 2);
+  assert.equal(results.player + results.foe, data.opponents.length * SEEDS.length * 3 * 2);
 });
 
 test('every move offered in a draft can be used for one turn without throwing', () => {
@@ -184,7 +186,7 @@ test('every move offered in a draft can be used for one turn without throwing', 
           if (tried.has(key)) return;
           tried.add(key);
           const where = `${slot.creature} using ${id} (seed ${seed})`;
-          const state = createBattle(data, [slot], hashString(key));
+          const state = createBattle(data, [slot], hashString(key), data.opponents[0]);
           let events;
           assert.doesNotThrow(() => {
             events = runTurn(state, { type: 'move', index }, chooseAction(state, 'foe'), (s) => chooseSwitch(s, 'foe'));

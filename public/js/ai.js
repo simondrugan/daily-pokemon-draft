@@ -48,7 +48,7 @@ export function matchupScore(data, f, foe) {
   return offence - danger + f.hp / f.maxHp * 0.5;
 }
 
-// The champion's voluntary switch: returns the bench index to switch to, or -1 to stay in.
+// The opponent's voluntary switch: returns the bench index to switch to, or -1 to stay in.
 // The random roll is drawn only when every other condition holds, so battles where switching
 // is never considered keep exactly the same random numbers.
 function chooseVoluntarySwitch(state, side) {

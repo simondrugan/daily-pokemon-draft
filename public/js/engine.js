@@ -32,8 +32,10 @@ export function makeFighter(data, slot, mult = 1) {
   };
 }
 
-export function createBattle(data, playerTeam, seed) {
-  const champ = data.champion;
+// opponent is one entry of data.opponents (see opponents.json); its name, team and
+// statMultiplier make up the foe side.
+export function createBattle(data, playerTeam, seed, opponent) {
+  if (!opponent || !Array.isArray(opponent.team)) throw new Error('createBattle needs an opponent from data.opponents');
   return {
     data,
     rng: makeRng(seed),
@@ -43,7 +45,7 @@ export function createBattle(data, playerTeam, seed) {
     sides: {
       // activeSince is the turn number on which the active creature came in (0 for the lead).
       player: { name: 'You', active: 0, activeSince: 0, team: playerTeam.map((s) => makeFighter(data, s)) },
-      foe: { name: champ.name, active: 0, activeSince: 0, team: champ.team.map((s) => makeFighter(data, s, champ.statMultiplier || 1)) },
+      foe: { name: opponent.name, active: 0, activeSince: 0, team: opponent.team.map((s) => makeFighter(data, s, opponent.statMultiplier || 1)) },
     },
   };
 }
