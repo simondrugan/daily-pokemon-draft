@@ -55,7 +55,7 @@ And `slash`, which has a higher critical-hit chance:
 |---|---|
 | `category` | `physical` (uses Attack vs Defense), `special` (Sp. Attack vs Sp. Defense) or `status` (no damage) |
 | `power` | Damage strength. `0` for status moves. Every `physical` or `special` move must have a `power`: a number, or `null` (or `0`) if its damage works differently, see "Attacks with no power" below |
-| `accuracy` | Percent chance to hit. `null` means it never misses |
+| `accuracy` | Percent chance to hit, before accuracy and evasion stages (see "Accuracy and evasion" below). `null` means it never misses, whatever the stages |
 | `priority` | Optional, `0` if left out. Higher numbers go first: a move with `1` goes before normal moves, `2` before `1`, and so on. Negative numbers go last: a move with `-5` goes after normal moves. Speed only decides the order between moves with the same priority |
 | `effects` | Optional list, see below |
 | `pp`, `description`, `inLatestEdition` | Kept for reference. The game does not read them; the move list in the game writes its own description from `effects` |
@@ -67,8 +67,8 @@ Effects:
 
 | Effect | Example | What it does |
 |---|---|---|
-| `status` | `{"type": "status", "status": "burn", "chance": 10}` | Gives the foe `burn`, `poison`, `paralysis` or `sleep` |
-| `stage` | `{"type": "stage", "target": "self", "stat": "atk", "stages": 2}` | Raises or lowers `atk`, `def`, `spa`, `spd` or `spe` on `self` or `foe` |
+| `status` | `{"type": "status", "status": "burn", "chance": 10}` | Gives the foe `burn`, `poison`, `badly-poisoned`, `paralysis`, `sleep` or `freeze` (see "Statuses" below), or `random` with a list of `options` |
+| `stage` | `{"type": "stage", "target": "self", "stat": "atk", "stages": 2}` | Raises or lowers `atk`, `def`, `spa`, `spd`, `spe`, `accuracy` or `evasion` on `self` or `foe` |
 | `recoil` | `{"type": "recoil", "percent": 25}` | User takes that share of the damage dealt |
 | `drain` | `{"type": "drain", "percent": 50}` | User heals that share of the damage dealt |
 | `heal` | `{"type": "heal", "percent": 50}` | User heals that share of its max HP |
@@ -81,6 +81,59 @@ These examples are taken from real moves: `blade-waltz` (stage), `body-ram` (rec
 (drain), `dawn-glow` (heal), `bite` (flinch). A stage effect on `foe` with a negative number,
 like `growl`'s `{"type": "stage", "target": "foe", "stat": "atk", "stages": -1}`, lowers the
 foe's stat.
+
+### Statuses
+
+A creature holds at most one status at a time. Types listed under `statusImmunity` in
+settings.json cannot be given that status.
+
+| Status | What it does | Tuned by (settings.json `battle`) |
+|---|---|---|
+| `burn` | Loses a share of max HP at the end of each turn | `burnDamagePercent` |
+| `poison` | Loses a share of max HP at the end of each turn | `poisonDamagePercent` |
+| `badly-poisoned` | Loses a growing share of max HP at the end of each turn: one step after its first turn, two steps after its second, and so on. The count starts again from one step if it switches out (it stays badly poisoned) | `badlyPoisonedStepPercent` (one step) |
+| `paralysis` | Sometimes loses its turn | `paralysisSkipChancePercent` |
+| `sleep` | Loses its turns for a few turns, then wakes | `sleepMinTurns`, `sleepMaxTurns` |
+| `freeze` | Cannot move. Before each of its turns it may thaw; if it does, it acts that same turn | `freezeThawChancePercent` |
+
+`toxic` badly poisons; `frost-ray` has a 10% chance to freeze.
+
+#### A random status
+
+A status effect can pick one status at random from a list. Write `"status": "random"` and list
+the choices in `options`. This is the real `trinity-bolt` effect:
+
+```json
+{"type": "status", "status": "random", "options": ["burn", "paralysis", "freeze"], "chance": 20}
+```
+
+- `chance` works as usual: here 20% of hits give a status, and that status is one of the three,
+  each equally likely.
+- `options` must be a non-empty list of the statuses in the table above, each listed once.
+  `random` cannot be one of its own options.
+- The pick happens first and immunity is checked after, for the status that was picked: a
+  fire-type hit by `trinity-bolt` can still be paralysed or frozen, but if `burn` is picked
+  nothing happens (the game does not pick again).
+- `random` cannot appear in `statusImmunity`, because no creature ever has "random" as its
+  status.
+
+### Accuracy and evasion
+
+`accuracy` and `evasion` are stage keys like `atk` or `spe`: from −6 to +6, starting at 0 and
+reset when a creature switches out. `smokescreen` lowers the foe's accuracy
+(`{"type": "stage", "target": "foe", "stat": "accuracy", "stages": -1}`) and `minimize` raises
+the user's evasion by 2.
+
+When a move with an `accuracy` number is used, its hit chance is worked out like this:
+
+- `s` = the user's accuracy stage minus the target's evasion stage, kept between −6 and +6.
+- `b` = `accuracyStageBase` from settings.json (3).
+- If `s` is 0 or more: hit chance = `accuracy` × (b + s) / b.
+- If `s` is below 0: hit chance = `accuracy` × b / (b − s).
+
+With `b` = 3: one stage in the user's favour turns a 90 into 120 (a sure hit); one stage
+against turns a 100 into 75, two stages into 60, six stages into 33. A move whose `accuracy`
+is `null` never misses, whatever the stages.
 
 ### Attacks with no power
 
@@ -107,10 +160,8 @@ In the move list they are shown as "Special effect (not in battle yet)".
 | Kind | Names accepted but not in battle yet |
 |---|---|
 | Effect `type` | `ohko`, `trap`, `twoTurn`, `recharge`, `weather`, `terrain`, `multiHit`, `confuse`, `switchOut`, `protect`, `selfFaint`, `hazard`, `screen`, `forceSwitch`, `alwaysCrit` |
-| `status` | `freeze`, `badly-poisoned`, `random` |
-| `stage` stat | `accuracy`, `evasion` |
 
-These are being added one by one in later updates (tickets #9 to #14). Any other name that is
+These are being added one by one in later updates (tickets #10 to #14). Any other name that is
 not in either table is still reported as a mistake, so a typo such as `"burnn"` is caught.
 
 ## creatures.json
@@ -208,9 +259,28 @@ all of the champion's stats: `1.0` is an even fight, `1.1` is hard.
 
 - `draft` — number of rounds, options per round, moves per creature, and whether every drafted
   creature is guaranteed an attack of its own type.
-- `battle` — the damage formula's constants, critical-hit chances, and status effect strength.
+- `battle` — the damage formula's constants, critical-hit chances, status effect strength and
+  how accuracy and evasion stages work. The fields below are checked when the game loads.
 - `ai` — when the champion switches out of a bad matchup, see below.
-- `statusImmunity` — which types cannot be given which status.
+- `statusImmunity` — which types cannot be given which status. One line per status, each a list
+  of types (`[]` for none). The shipped file makes fire immune to burn, poison and steel immune
+  to both `poison` and `badly-poisoned`, electric immune to paralysis and ice immune to freeze.
+  A status left out has no immune types. List each status by its own name: being immune to
+  `poison` does not make a type immune to `badly-poisoned`.
+
+### battle
+
+```json
+"freezeThawChancePercent": 20,
+"badlyPoisonedStepPercent": 6,
+"accuracyStageBase": 3
+```
+
+| Field | Allowed | What it does |
+|---|---|---|
+| `freezeThawChancePercent` | number above 0, up to 100 | Percent chance a frozen creature thaws before each of its turns (it then acts that turn). Higher makes freeze shorter and weaker; `100` means it always thaws at once. `0` is not allowed, as it would stay frozen for ever. |
+| `badlyPoisonedStepPercent` | number above 0, up to 100 | Share of max HP a badly poisoned creature loses at the end of its first turn; it loses twice this after its second, three times after its third, and so on. With `6`: 6%, 12%, 18%, ... so about 90% gone after five turns. |
+| `accuracyStageBase` | number above 0 | `b` in the hit-chance sum under "Accuracy and evasion" above. `3` is standard. Higher makes each accuracy or evasion stage matter less; lower makes each stage matter more. |
 
 ### ai
 

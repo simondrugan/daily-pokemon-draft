@@ -134,6 +134,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
 .pips i.out { background: #444b63; opacity: 1; }
 .status { font-size: .68rem; font-weight: 800; padding: .08rem .35rem; border-radius: 5px; color: #fff; }
 .status.burn { background: #d9532c; } .status.poison { background: #8e44ad; } .status.paralysis { background: #b8930a; } .status.sleep { background: #5c6b8a; }
+.status.badly-poisoned { background: #5e2a7e; } .status.freeze { background: #2f7fa3; }
 .sprite { object-fit: contain; flex: none; }
 .f-sprite { flex: none; transition: opacity .4s, transform .4s; }
 .fighter.player .f-sprite .sprite { transform: scaleX(-1); }

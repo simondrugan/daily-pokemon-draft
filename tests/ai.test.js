@@ -263,3 +263,61 @@ test('ai fields with the wrong value are reported in plain language', () => {
     assert.deepEqual(aiErrors((s) => (s.ai[field] = value)), [], `${field} = ${value}`);
   }
 });
+
+// --- Ticket #9: hit chance after accuracy/evasion stages, and the new statuses ---
+
+const withMoves = (d, ...moves) => ({ ...d, moveById: { ...d.moveById, ...Object.fromEntries(moves.map((m) => [m.id, m])) } });
+
+test('the AI uses the stage-adjusted hit chance: an evasive target makes a weaker sure hit the better choice', () => {
+  // Bonk: 40 power, 100% accuracy. Sure Tap: 30 power, never misses.
+  const sureTap = { id: 'sure-tap', name: 'Sure Tap', type: 'normal', category: 'physical', power: 30, accuracy: null };
+  const d = withMoves(setup([{ creature: 'duoduck', moves: ['bonk', 'sure-tap'] }]), sureTap);
+  for (let seed = 0; seed < 40; seed++) {
+    const state = createBattle(d, [{ creature: 'pebblet', moves: ['mimic-dance'] }], seed);
+    activeOf(state, 'player').types = ['normal']; // neutral to both attacks
+    assert.equal(chooseAction(state).index, 0, `seed ${seed}: plain target, the stronger Bonk`);
+    activeOf(state, 'player').stages.evasion = 3; // Bonk hits 50% of the time
+    assert.equal(chooseAction(state).index, 1, `seed ${seed}: evasive target, the sure hit`);
+    activeOf(state, 'player').stages.evasion = 0;
+    activeOf(state, 'foe').stages.accuracy = -3; // the same through its own accuracy
+    assert.equal(chooseAction(state).index, 1, `seed ${seed}: low accuracy, the sure hit`);
+  }
+});
+
+test('the AI values freeze, badly poisoned and random statuses unless the target is immune or already has a status', () => {
+  const status = (id, s, extra = {}) => ({ id, name: id, type: 'normal', category: 'status', power: 0, accuracy: null, effects: [{ type: 'status', status: s, ...extra }] });
+  const moves = [status('t-freeze', 'freeze'), status('t-toxic', 'badly-poisoned'), status('t-random', 'random', { options: ['burn', 'freeze'] })];
+  const d = withMoves(setup([{ creature: 'duoduck', moves: ['mimic-dance', 't-freeze'] }]), ...moves);
+  const pick = (moveId, target, seed, preset) => {
+    const dd = { ...d, champion: { ...d.champion, team: [{ creature: 'duoduck', moves: ['mimic-dance', moveId] }] } };
+    const state = createBattle(dd, [{ creature: target, moves: ['mimic-dance'] }], seed);
+    if (preset) activeOf(state, 'player').status = preset;
+    return chooseAction(state).index;
+  };
+  for (let seed = 0; seed < 30; seed++) {
+    // Sproutle (grass) is immune to none of these.
+    for (const id of ['t-freeze', 't-toxic', 't-random']) assert.equal(pick(id, 'sproutle', seed), 1, `${id} seed ${seed}`);
+    // Fixture immunities: water can't be frozen, rock can't be badly poisoned.
+    assert.equal(pick('t-freeze', 'puddlefin', seed), 0, `freeze vs water, seed ${seed}`);
+    assert.equal(pick('t-toxic', 'pebblet', seed), 0, `toxic vs rock, seed ${seed}`);
+    // A random status is worth something if any option can land (burn on water), nothing if none can.
+    assert.equal(pick('t-random', 'puddlefin', seed), 1, `random vs water, seed ${seed}`);
+    assert.equal(pick('t-freeze', 'sproutle', seed, 'poison'), 0, `already poisoned, seed ${seed}`);
+  }
+  const allImmune = status('t-random2', 'random', { options: ['burn'] });
+  const d2 = withMoves(setup([{ creature: 'duoduck', moves: ['mimic-dance', 't-random2'] }]), allImmune);
+  assert.equal(chooseAction(createBattle(d2, [{ creature: 'emberkit', moves: ['mimic-dance'] }], 1)).index, 0, 'every option is immune');
+});
+
+test('the AI values accuracy and evasion stage moves with the usual stage rules', () => {
+  const stage = (id, target, stat, stages) => ({ id, name: id, type: 'normal', category: 'status', power: 0, accuracy: null, effects: [{ type: 'stage', target, stat, stages }] });
+  const helpful = [stage('t-blur', 'self', 'evasion', 1), stage('t-sand', 'foe', 'accuracy', -1)];
+  const unhelpful = [stage('t-gift', 'foe', 'evasion', 1), stage('t-fumble', 'self', 'accuracy', -1)];
+  for (const m of [...helpful, ...unhelpful]) {
+    const d = withMoves(setup([{ creature: 'duoduck', moves: ['mimic-dance', m.id] }]), m);
+    for (let seed = 0; seed < 30; seed++) {
+      const state = createBattle(d, [{ creature: 'sproutle', moves: ['mimic-dance'] }], seed);
+      assert.equal(chooseAction(state).index, helpful.includes(m) ? 1 : 0, `${m.id} seed ${seed}`);
+    }
+  }
+});

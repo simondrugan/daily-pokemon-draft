@@ -11,6 +11,7 @@ const team = (d, seed) => generateDraft(d, seed).map((round) => round[0]);
 
 // The fixture data with a different champion team, for testing one move at a time.
 const withChampion = (teamSlots) => ({ ...data, champion: { ...data.champion, team: teamSlots } });
+const withMove = (d, move) => ({ ...d, moveById: { ...d.moveById, [move.id]: move } });
 const idle = withChampion([{ creature: 'copyclay', moves: ['mimic-dance'] }]);
 const msgs = (events) => events.filter((e) => e.t === 'msg').map((e) => e.text);
 const snapshot = (f) => JSON.stringify({ hp: f.hp, stages: f.stages, status: f.status });
@@ -36,8 +37,12 @@ test('stat stages scale symmetrically', () => {
 });
 
 test('a status move with only unsupported effects (or none) says "But nothing happened!" and changes nothing', () => {
-  for (const moveId of ['fog-veil', 'mimic-dance']) {
-    const state = createBattle(idle, [{ creature: 'wispling', moves: [moveId] }], 7);
+  // Fog Veil used to be one of these, but its evasion effect works now (#9); a protect-only
+  // copy is still unsupported.
+  const veilOnly = { ...data.moveById['fog-veil'], id: 'veil-only', effects: [{ type: 'protect' }] };
+  const d = withMove(idle, veilOnly);
+  for (const moveId of ['veil-only', 'mimic-dance']) {
+    const state = createBattle(d, [{ creature: 'wispling', moves: [moveId] }], 7);
     const before = [snapshot(activeOf(state, 'player')), snapshot(activeOf(state, 'foe'))];
     const events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
     const text = msgs(events);
@@ -164,9 +169,12 @@ test('the AI values stage changes only when they help it', async () => {
 });
 
 test('unsupported effects on an attack are skipped without drawing random numbers', () => {
-  // rime-spray has a 10% "freeze" (not supported yet); a copy with no effects must play out identically.
+  // A copy of rime-spray with a "trap" effect (not supported yet) must play out exactly like a copy
+  // with no effects. (Rime Spray's own freeze is supported since #9.)
+  const trapped = { ...data.moveById['rime-spray'], id: 'rime-trap', effects: [{ type: 'trap' }] };
   const plain = { ...data.moveById['rime-spray'], id: 'rime-plain', effects: [] };
-  const variant = { ...idle, moveById: { ...idle.moveById, 'rime-plain': plain } };
+  const base = withMove(idle, trapped);
+  const variant = withMove(base, plain);
   const play = (d, moveId) => {
     const state = createBattle(d, [{ creature: 'puddlefin', moves: [moveId] }], 11);
     const log = [];
@@ -175,7 +183,7 @@ test('unsupported effects on an attack are skipped without drawing random number
     const strip = (e) => (e.t === 'move' ? { ...e, move: '*' } : e);
     return { log: JSON.stringify(log.map((events) => events.map(strip))), next: state.rng.next(), foe: activeOf(state, 'foe') };
   };
-  const a = play(idle, 'rime-spray');
+  const a = play(base, 'rime-trap');
   const b = play(variant, 'rime-plain');
   assert.equal(a.log, b.log);
   assert.equal(a.next, b.next);
@@ -185,7 +193,6 @@ test('unsupported effects on an attack are skipped without drawing random number
 // A move that always makes the foe flinch, for testing skipped turns.
 const flinchMove = { id: 'test-flinch', name: 'Test Flinch', type: 'normal', category: 'physical', power: 10, accuracy: null,
   effects: [{ type: 'flinch' }] };
-const withMove = (d, move) => ({ ...d, moveById: { ...d.moveById, [move.id]: move } });
 const moveEvents = (events) => events.filter((e) => e.t === 'move');
 
 test('using a move emits a "move" event with side, active index and move id, just before "used"', () => {
@@ -241,11 +248,19 @@ test('no "move" event when the creature flinches, is fully paralysed or is aslee
 test('"move" events name a known move, match the "used" messages, and seeded battles end as before', () => {
   // Winner, turns and next random number per seed, recorded from the engine before "move" events existed.
   const before = [['foe', 22, 26423230], ['foe', 12, 303410126], ['foe', 15, 902601570], ['foe', 8, 984934699], ['foe', 10, 361782834]];
+  // The same battles once freeze, badly poisoned, random status and accuracy/evasion stages work (#9):
+  // the fixture's Wail, Fog Veil, Rime Spray and Prism Arc now act, so seeds 1, 2 and 4 play out differently.
+  const after = [['foe', 22, 644748795], ['foe', 12, 906444589], ['foe', 15, 902601570], ['foe', 7, 955141366], ['foe', 10, 361782834]];
   // The recording predates the champion's voluntary switching (#1), so it is turned off here;
   // switching has its own tests in ai.test.js.
   const noSwitching = { ...data, settings: { ...data.settings, ai: { ...data.settings.ai, switchEagerness: 0 } } };
-  [1, 2, 3, 4, 5].forEach((seed, n) => {
-    const s = createBattle(noSwitching, team(data, seed), seed);
+  // With the #9 effects taken out of every move, the battles must match the old recording exactly.
+  const isNew = (e) => (e.type === 'status' && ['freeze', 'badly-poisoned', 'random'].includes(e.status))
+    || (e.type === 'stage' && ['accuracy', 'evasion'].includes(e.stat));
+  const withoutNew = { ...noSwitching, moveById: Object.fromEntries(Object.entries(noSwitching.moveById)
+    .map(([id, m]) => [id, { ...m, effects: (m.effects || []).filter((e) => !isNew(e)) }])) };
+  for (const [d, expected] of [[noSwitching, after], [withoutNew, before]]) [1, 2, 3, 4, 5].forEach((seed, n) => {
+    const s = createBattle(d, team(data, seed), seed);
     let i = 0;
     while (s.phase !== 'over' && i < 300) {
       if (s.phase === 'forceSwitch') { forceSwitch(s, living(s, 'player')[0]); continue; }
@@ -256,7 +271,7 @@ test('"move" events name a known move, match the "used" messages, and seeded bat
       }
       assert.equal(moveEvents(events).length, msgs(events).filter((t) => / used .+!$/.test(t)).length);
     }
-    assert.deepEqual([s.winner, s.turn, Math.floor(s.rng.next() * 1e9)], before[n], `seed ${seed}`);
+    assert.deepEqual([s.winner, s.turn, Math.floor(s.rng.next() * 1e9)], expected[n], `seed ${seed}`);
   });
 });
 

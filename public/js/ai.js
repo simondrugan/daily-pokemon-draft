@@ -1,12 +1,22 @@
 // Decision making for the computer-controlled side.
-import { calcDamage, other, living, turnsActive } from './engine.js';
-import { effectiveness, isAttack, supportedEffects } from './data.js';
+import { calcDamage, other, living, turnsActive, hitChance } from './engine.js';
+import { effectiveness, isAttack, supportedEffects, RANDOM_STATUS } from './data.js';
+
+// The share of a status effect's outcomes that would land on `foe`: 1 or 0 for a single status,
+// and for a random status the share of its options the foe is not immune to.
+function statusLands(data, e, foe) {
+  if (foe.status) return 0;
+  const notImmune = (status) => !(data.settings.statusImmunity[status] || []).some((t) => foe.types.includes(t));
+  const options = e.status === RANDOM_STATUS ? e.options : [e.status];
+  return options.filter(notImmune).length / options.length;
+}
 
 function scoreMove(state, side, move) {
   const data = state.data;
   const me = state.sides[side].team[state.sides[side].active];
   const foe = state.sides[other(side)].team[state.sides[other(side)].active];
-  const acc = (move.accuracy == null ? 100 : move.accuracy) / 100;
+  // Hit chance after accuracy and evasion stages, capped at certain.
+  const acc = Math.min(100, hitChance(state, me, foe, move)) / 100;
   let score = 0;
   if (isAttack(move)) {
     const { damage } = calcDamage(state, me, foe, move, { crit: false, roll: 0.92 });
@@ -16,8 +26,7 @@ function scoreMove(state, side, move) {
   for (const e of supportedEffects(move)) {
     const chance = (e.chance == null ? 100 : e.chance) / 100;
     if (e.type === 'status') {
-      const immune = (data.settings.statusImmunity[e.status] || []).some((t) => foe.types.includes(t));
-      if (!foe.status && !immune) score += foe.maxHp * 0.3 * chance * (move.category === 'status' ? acc : 1);
+      score += foe.maxHp * 0.3 * chance * statusLands(data, e, foe) * (move.category === 'status' ? acc : 1);
     }
     if (e.type === 'stage') {
       // Only stage changes that help this side are worth anything: raising its own stats or

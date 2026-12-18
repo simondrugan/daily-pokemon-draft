@@ -2,8 +2,16 @@
 // Everything about types, moves, creatures and the champion lives in /data.
 
 export const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+// Stats that have a value worked out from the creature's base stats (and can be raised or lowered).
 export const STAGE_STATS = ['atk', 'def', 'spa', 'spd', 'spe'];
-export const STATUSES = ['burn', 'poison', 'paralysis', 'sleep'];
+// Everything a stage effect can raise or lower: the stats above plus accuracy and evasion,
+// which only change the chance of a move hitting.
+export const STAGE_KEYS = [...STAGE_STATS, 'accuracy', 'evasion'];
+export const zeroStages = () => Object.fromEntries(STAGE_KEYS.map((k) => [k, 0]));
+// Statuses a creature can have. A status effect may also be "random": it picks one of its
+// "options" (each one of these) when it lands, so "random" itself is never held.
+export const STATUSES = ['burn', 'poison', 'badly-poisoned', 'paralysis', 'sleep', 'freeze'];
+export const RANDOM_STATUS = 'random';
 export const CATEGORIES = ['physical', 'special', 'status'];
 const EFFECT_TYPES = ['status', 'stage', 'recoil', 'drain', 'heal', 'flinch', 'highCrit'];
 
@@ -11,8 +19,8 @@ const EFFECT_TYPES = ['status', 'stage', 'recoil', 'drain', 'heal', 'flinch', 'h
 // The move list uses these names, but the battle engine does not run them yet. The checker
 // accepts them so the game loads; in battle they are skipped (no effect, no random roll), and
 // a status move made only of them says "But nothing happened!".
-// They are being added in follow-up tickets #9 to #14. When a mechanic is implemented, move its
-// name out of this list and into EFFECT_TYPES / STATUSES / STAGE_STATS above.
+// They are being added in follow-up tickets #10 to #14. When a mechanic is implemented, move its
+// name out of this list and into EFFECT_TYPES above.
 // Any name that is in neither list is still reported as a mistake.
 // "highCrit" is supported: as an effect ({"type": "highCrit"}) or as the move-level flag
 // ("highCrit": true) it raises the critical-hit chance. "alwaysCrit" is not supported yet.
@@ -21,15 +29,13 @@ export const UNSUPPORTED = {
     'ohko', 'trap', 'twoTurn', 'recharge', 'weather', 'terrain', 'multiHit',
     'confuse', 'switchOut', 'protect', 'selfFaint', 'hazard', 'screen', 'forceSwitch', 'alwaysCrit',
   ],
-  statuses: ['freeze', 'badly-poisoned', 'random'],
-  stats: ['accuracy', 'evasion'],
 };
 
 // True when the battle engine knows how to run this effect today.
 export function isSupportedEffect(e) {
   if (!EFFECT_TYPES.includes(e.type)) return false;
-  if (e.type === 'status') return STATUSES.includes(e.status);
-  if (e.type === 'stage') return STAGE_STATS.includes(e.stat);
+  if (e.type === 'status') return STATUSES.includes(e.status) || e.status === RANDOM_STATUS;
+  if (e.type === 'stage') return STAGE_KEYS.includes(e.stat);
   return true;
 }
 
@@ -145,9 +151,9 @@ export function validate(raw) {
     if (m.accuracy != null && !(m.accuracy > 0 && m.accuracy <= 100)) errors.push(`${at} accuracy must be 1-100 or null`);
     for (const e of m.effects || []) {
       if (!EFFECT_TYPES.includes(e.type) && !UNSUPPORTED.effects.includes(e.type)) errors.push(`${at} has unknown effect type "${e.type}"`);
-      if (e.type === 'status' && !STATUSES.includes(e.status) && !UNSUPPORTED.statuses.includes(e.status)) errors.push(`${at} has unknown status "${e.status}"`);
+      if (e.type === 'status') errors.push(...validateStatusEffect(at, e));
       if (e.type === 'stage') {
-        if (!STAGE_STATS.includes(e.stat) && !UNSUPPORTED.stats.includes(e.stat)) errors.push(`${at} has unknown stat "${e.stat}"`);
+        if (!STAGE_KEYS.includes(e.stat)) errors.push(`${at} has unknown stat "${e.stat}" (use one of ${STAGE_KEYS.join(', ')})`);
         if (!['self', 'foe'].includes(e.target)) errors.push(`${at} stage effect needs target "self" or "foe"`);
         if (!Number.isInteger(e.stages) || e.stages === 0) errors.push(`${at} stage effect needs a non-zero whole number of stages`);
       }
@@ -176,9 +182,15 @@ export function validate(raw) {
   } else if (draftable < draft.rounds * draft.optionsPerRound) {
     errors.push(`settings.json: the draft needs ${draft.rounds * draft.optionsPerRound} creatures with at least one attack, but creatures.json only has ${draftable}`);
   }
+  errors.push(...validateBattle(raw.settings.battle));
   errors.push(...validateAi(raw.settings.ai));
   for (const [status, list] of Object.entries(raw.settings.statusImmunity || {})) {
-    if (!STATUSES.includes(status)) errors.push(`settings.json: statusImmunity has unknown status "${status}"`);
+    if (status === RANDOM_STATUS) errors.push(`settings.json: statusImmunity cannot list "${RANDOM_STATUS}", because no creature ever has that status (it picks one of its options, and each option's own immunity applies)`);
+    else if (!STATUSES.includes(status)) errors.push(`settings.json: statusImmunity has unknown status "${status}" (use one of ${STATUSES.join(', ')})`);
+    if (!Array.isArray(list)) {
+      errors.push(`settings.json: statusImmunity.${status} must be a list of types in [ ], such as ["ice"] (use [] for none)`);
+      continue;
+    }
     for (const t of list) if (!typeIds.has(t)) errors.push(`settings.json: statusImmunity.${status} lists unknown type "${t}"`);
   }
 
@@ -188,6 +200,47 @@ export function validate(raw) {
     if (!creatureIds.has(slot.creature)) errors.push(`champion.json: unknown creature "${slot.creature}"`);
     if (!slot.moves || !slot.moves.length) errors.push(`champion.json: "${slot.creature}" has no moves`);
     for (const m of slot.moves || []) if (!moveIds.has(m)) errors.push(`champion.json: "${slot.creature}" has unknown move "${m}"`);
+  }
+  return errors;
+}
+
+// A status effect names a status a creature can have, or "random" with a list of "options".
+function validateStatusEffect(at, e) {
+  if (e.status !== RANDOM_STATUS) {
+    const errors = STATUSES.includes(e.status) ? [] : [`${at} has unknown status "${e.status}" (use one of ${STATUSES.join(', ')}, or "${RANDOM_STATUS}" with "options")`];
+    if ('options' in e) errors.push(`${at} has a "${e.status}" status effect with "options", but options only work with status "${RANDOM_STATUS}" (remove "options", or set "status": "${RANDOM_STATUS}" to pick one of them)`);
+    return errors;
+  }
+  const example = '["burn", "paralysis", "freeze"]';
+  if (!Array.isArray(e.options) || !e.options.length) {
+    return [`${at} has a "${RANDOM_STATUS}" status effect, so it needs "options": a list of the statuses it can pick from, such as ${example}`];
+  }
+  const errors = [];
+  for (const o of e.options) {
+    if (!STATUSES.includes(o)) errors.push(`${at} random status "options" lists ${JSON.stringify(o)}, which is not a status a creature can have (use ${STATUSES.join(', ')})`);
+  }
+  if (new Set(e.options).size !== e.options.length) errors.push(`${at} random status "options" lists a status twice`);
+  return errors;
+}
+
+// Battle settings that are checked here. (The older battle numbers are not checked yet.)
+const BATTLE_FIELDS = {
+  freezeThawChancePercent: { check: (v) => v > 0 && v <= 100, need: 'a percent above 0 and up to 100 (the chance a frozen creature thaws before each of its turns; 0 would leave it frozen for ever)' },
+  badlyPoisonedStepPercent: { check: (v) => v > 0 && v <= 100, need: 'a percent above 0 and up to 100 (a badly poisoned creature loses this much of its max HP on its first turn, twice as much on its second, and so on)' },
+  accuracyStageBase: { check: (v) => v > 0, need: 'a number above 0 (3 is standard: each accuracy or evasion stage moves the hit chance by a third of the base)' },
+};
+
+function validateBattle(battle) {
+  const fields = Object.keys(BATTLE_FIELDS).join(', ');
+  if (battle === undefined) return [`settings.json: the "battle" section is missing; it needs ${fields} and the other battle numbers`];
+  if (battle === null || typeof battle !== 'object' || Array.isArray(battle)) {
+    return [`settings.json: "battle" is ${JSON.stringify(battle)}, but it must be a section in { } with ${fields} and the other battle numbers`];
+  }
+  const errors = [];
+  for (const [field, { check, need }] of Object.entries(BATTLE_FIELDS)) {
+    const v = battle[field];
+    if (v === undefined) errors.push(`settings.json: battle.${field} is missing; it must be ${need}`);
+    else if (typeof v !== 'number' || !Number.isFinite(v) || !check(v)) errors.push(`settings.json: battle.${field} is ${JSON.stringify(v)}, but it must be ${need}`);
   }
   return errors;
 }
@@ -232,8 +285,10 @@ export function describeMove(move) {
   const parts = [];
   if (move.priority > 0) parts.push('Strikes first');
   if (hasHighCrit(move)) parts.push('High critical-hit chance');
-  const statNames = { atk: 'Attack', def: 'Defense', spa: 'Sp. Attack', spd: 'Sp. Defense', spe: 'Speed' };
-  const statusVerb = { burn: 'burn', poison: 'poison', paralysis: 'paralyse', sleep: 'put to sleep' };
+  const statNames = { atk: 'Attack', def: 'Defense', spa: 'Sp. Attack', spd: 'Sp. Defense', spe: 'Speed', accuracy: 'Accuracy', evasion: 'Evasion' };
+  const statusVerb = { burn: 'burn', poison: 'poison', 'badly-poisoned': 'badly poison', paralysis: 'paralyse', sleep: 'put to sleep', freeze: 'freeze' };
+  const orList = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} or ${words[words.length - 1]}` : words.join(''));
+  const verbOf = (e) => (e.status === RANDOM_STATUS ? orList((e.options || []).map((o) => statusVerb[o] || o)) : statusVerb[e.status]);
   let notYet = false;
   for (const e of move.effects || []) {
     if (!isSupportedEffect(e)) {
@@ -242,7 +297,7 @@ export function describeMove(move) {
     }
     const chance = e.chance != null && e.chance < 100 ? `${e.chance}% chance to ` : '';
     const cap = (s) => (chance ? chance + s : s[0].toUpperCase() + s.slice(1));
-    if (e.type === 'status') parts.push(cap(`${statusVerb[e.status]} the foe`));
+    if (e.type === 'status') parts.push(cap(`${verbOf(e)} the foe`));
     if (e.type === 'stage') {
       const who = e.target === 'self' ? 'own' : "foe's";
       const dir = e.stages > 0 ? 'raise' : 'lower';
