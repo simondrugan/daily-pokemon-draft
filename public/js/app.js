@@ -9,10 +9,10 @@ import { summarize } from './stats.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const appEl = $('#app');
-const STAT_LABELS = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe' };
-const ZERO_STAGES = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
-const STATUS_NAMES = { burn: 'Burned', poison: 'Poisoned', paralysis: 'Paralysed', sleep: 'Asleep' };
-const STATUS_LABELS = { burn: 'BRN', poison: 'PSN', paralysis: 'PAR', sleep: 'SLP' };
+const STAT_LABELS = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe', accuracy: 'Acc', evasion: 'Eva' };
+const ZERO_STAGES = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0, accuracy: 0, evasion: 0 };
+const STATUS_NAMES = { burn: 'Burned', poison: 'Poisoned', 'badly-poisoned': 'Badly poisoned', paralysis: 'Paralysed', sleep: 'Asleep', freeze: 'Frozen' };
+const STATUS_LABELS = { burn: 'BRN', poison: 'PSN', 'badly-poisoned': 'TOX', paralysis: 'PAR', sleep: 'SLP', freeze: 'FRZ' };
 const SPEEDS = [
   { id: '1', label: '1×', ms: 750 },
   { id: '2', label: '2×', ms: 375 },
@@ -144,7 +144,8 @@ const helpHTML = () => `<h2>How to play</h2>
     <li><b>Check a creature.</b> In battle, tap your creature or the foe to see its types, weaknesses, stat changes and moves.</li>
     <li><b>Win</b> by knocking out all of ${data.champion.name}'s creatures.</li>
   </ol>
-  <p class="muted">Status effects: <b>Burn</b> halves physical damage and hurts each turn. <b>Poison</b> hurts more each turn. <b>Paralysis</b> halves speed and sometimes costs a turn. <b>Sleep</b> costs 1–3 turns.</p>
+  <p class="muted">Status effects: <b>Burn</b> halves physical damage and hurts each turn. <b>Poison</b> hurts more each turn. <b>Paralysis</b> halves speed and sometimes costs a turn. <b>Sleep</b> costs ${data.settings.battle.sleepMinTurns}–${data.settings.battle.sleepMaxTurns} turns. <b>Freeze</b> stops it moving until it thaws (${data.settings.battle.freezeThawChancePercent}% chance each turn). <b>Bad poison</b> hurts more every turn it stays in.</p>
+  <p class="muted">Stat changes: <b>Acc</b> (accuracy) raises the user's chance to hit; <b>Eva</b> (evasion) makes it harder to hit. Changes reset when a creature switches out.</p>
   <p class="muted">The daily draft is the same for everyone and changes at midnight UTC.</p>`;
 
 // ---------- home ----------
