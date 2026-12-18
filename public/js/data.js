@@ -87,7 +87,8 @@ export function buildData(raw) {
     creatures: raw.creatures.creatures,
     creatureById: byId(raw.creatures.creatures),
     opponents: raw.opponents.opponents,
-    opponentById: byId(raw.opponents.opponents),
+    // No prototype, so a lookup such as opponentById['constructor'] gives undefined.
+    opponentById: Object.assign(Object.create(null), byId(raw.opponents.opponents)),
     settings: raw.settings,
   };
 }
@@ -207,15 +208,24 @@ function validateOpponents(file, creatureIds, moveIds) {
     else if (seen.has(o.id)) errors.push(`opponents.json: two opponents have the id "${o.id}"; each id must be different`);
     seen.add(o.id);
     if (!text(o.name)) errors.push(`${at} has no name`);
+    if (o.intro !== undefined && typeof o.intro !== 'string') errors.push(`${at} has intro ${JSON.stringify(o.intro)}, but it must be text in quotes (or left out)`);
     if (!DIFFICULTIES.includes(o.difficulty)) errors.push(`${at} has difficulty ${JSON.stringify(o.difficulty)}, but it must be one of ${DIFFICULTIES.map((d) => `"${d}"`).join(', ')}`);
     if (!(typeof o.statMultiplier === 'number' && Number.isFinite(o.statMultiplier) && o.statMultiplier > 0)) errors.push(`${at} has statMultiplier ${JSON.stringify(o.statMultiplier)}, but it must be a number above 0 (1.0 is an even fight)`);
     const team = Array.isArray(o.team) ? o.team : [];
     if (!team.length) errors.push(`${at} team is empty`);
-    for (const slot of team) {
+    team.forEach((slot, n) => {
+      if (!slot || typeof slot !== 'object' || Array.isArray(slot)) {
+        errors.push(`${at} team slot ${n + 1} must be written in { } with "creature" and "moves"`);
+        return;
+      }
       if (!creatureIds.has(slot.creature)) errors.push(`${at} has unknown creature "${slot.creature}"`);
-      if (!slot.moves || !slot.moves.length) errors.push(`${at} creature "${slot.creature}" has no moves`);
-      for (const m of slot.moves || []) if (!moveIds.has(m)) errors.push(`${at} has unknown move "${m}"`);
-    }
+      if (!Array.isArray(slot.moves)) {
+        errors.push(`${at} creature "${slot.creature}" moves must be a list in [ ], for example ["bite", "tackle"]`);
+        return;
+      }
+      if (!slot.moves.length) errors.push(`${at} creature "${slot.creature}" has no moves`);
+      for (const m of slot.moves) if (!moveIds.has(m)) errors.push(`${at} has unknown move "${m}"`);
+    });
   });
   return errors;
 }

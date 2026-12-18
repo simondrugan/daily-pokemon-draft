@@ -225,3 +225,24 @@ test('a missing opponents.json is reported by name', () => {
   delete raw.opponents;
   assert.deepEqual(validate(raw), ['opponents.json is missing']);
 });
+
+test('an opponent intro, if given, must be text', () => {
+  assert.deepEqual(opponentErrors((list) => { delete list[1].intro; }), []);
+  assert.deepEqual(opponentErrors((list) => { list[1].intro = 42; }),
+    ['opponents.json: "Hiker Test" has intro 42, but it must be text in quotes (or left out)']);
+});
+
+test('an opponent team slot must be an object, and its moves a list', () => {
+  for (const bad of [null, 'emberkit', ['emberkit']]) {
+    assert.deepEqual(opponentErrors((list) => { list[1].team[0] = bad; }),
+      ['opponents.json: "Hiker Test" team slot 1 must be written in { } with "creature" and "moves"'], JSON.stringify(bad));
+  }
+  assert.deepEqual(opponentErrors((list) => { list[1].team[0].moves = 'bite'; }),
+    ['opponents.json: "Hiker Test" creature "emberkit" moves must be a list in [ ], for example ["bite", "tackle"]']);
+});
+
+test('opponentById only finds real opponent ids', () => {
+  const data = loadFixtureData();
+  for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) assert.equal(data.opponentById[name], undefined, name);
+  assert.equal(data.opponentById['test-hiker'], data.opponents[1]);
+});

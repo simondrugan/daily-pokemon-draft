@@ -306,13 +306,13 @@ test('battles are deterministic for a given seed and actions', () => {
   }
 });
 
-function playRandomBattles(d, count) {
+function playRandomBattles(d, count, opponent = d.opponents[0]) {
   for (let seed = 0; seed < count; seed++) {
     const rng = makeRng(seed + 1000);
-    const state = start(d, team(d, seed), seed);
+    const state = createBattle(d, team(d, seed), seed, opponent);
     let guard = 0;
     while (state.phase !== 'over') {
-      assert.ok(++guard < 2000, `battle ${seed} did not finish`);
+      assert.ok(++guard < 2000, `battle ${seed} vs ${opponent.id} did not finish`);
       if (state.phase === 'forceSwitch') {
         forceSwitch(state, rng.pick(living(state, 'player')));
         continue;
@@ -340,8 +340,10 @@ test('random battles always finish with a winner and consistent state', () => {
   playRandomBattles(data, 300);
 });
 
-test('random battles on the shipped data finish without errors', () => {
-  playRandomBattles(loadTestData(), 100);
+test('random battles on the shipped data finish without errors against every opponent', () => {
+  const shipped = loadTestData();
+  assert.ok(shipped.opponentById.sable, 'Champion Sable is shipped');
+  for (const opponent of shipped.opponents) playRandomBattles(shipped, 100, opponent);
 });
 
 test('a switch cannot target a fainted creature or the active one', () => {
