@@ -25,6 +25,10 @@ export function makeFighter(data, slot, mult = 1) {
     maxHp: stats.hp,
     hp: stats.hp,
     moves: slot.moves.slice(),
+    // PP left per move slot (same order as moves). It belongs to the creature, so it is kept
+    // when the creature switches out and back in. maxPp is the move's pp from moves.json.
+    pp: slot.moves.map((id) => data.moveById[id].pp),
+    maxPp: slot.moves.map((id) => data.moveById[id].pp),
     status: null,
     sleepTurns: 0,
     stages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
@@ -46,6 +50,17 @@ export function createBattle(data, playerTeam, seed) {
       foe: { name: champ.name, active: 0, activeSince: 0, team: champ.team.map((s) => makeFighter(data, s, champ.statMultiplier || 1)) },
     },
   };
+}
+
+// Move slots of a creature that still have PP left.
+export const usableMoves = (f) => f.moves.map((_, i) => i).filter((i) => f.pp[i] > 0);
+// True when every move is out of PP: the creature can only use the fallback attack.
+export const outOfMoves = (f) => usableMoves(f).length === 0;
+
+// The attack a creature uses when all its moves are out of PP. Typeless (so never super
+// effective, resisted or blocked), physical, never misses, and costs the user some HP.
+export function fallbackMove(data) {
+  return { id: 'fallback', name: data.settings.battle.fallbackName, type: null, category: 'physical', power: data.settings.battle.fallbackPower, accuracy: null };
 }
 
 export const stageMult = (n) => (n >= 0 ? (2 + n) / 2 : 2 / (2 - n));
@@ -147,7 +162,33 @@ function doSwitch(state, side, idx, events) {
   events.push({ t: 'msg', text: side === 'foe' ? `${s.name} sent out ${f.name}!` : `Go, ${f.name}!` });
 }
 
-function doMove(state, side, move, events, movedFirst) {
+// The fallback attack, used when every move is out of PP: always hits, then hurts the user.
+function doFallback(state, side, move, events) {
+  const foeSide = other(side);
+  const me = activeOf(state, side);
+  const foe = activeOf(state, foeSide);
+  events.push({ t: 'fallback', side, idx: state.sides[side].active });
+  events.push({ t: 'msg', text: `${label(state, side)} has no moves left!` });
+  events.push({ t: 'msg', text: `${label(state, side)} lashes out in desperation!` });
+  if (foe.hp <= 0) {
+    events.push({ t: 'msg', text: 'But there was no target!' });
+    return;
+  }
+  const { damage, crit } = calcDamage(state, me, foe, move);
+  events.push({ t: 'anim', side, kind: 'attack' });
+  setHp(state, foeSide, events, foe.hp - damage);
+  if (crit) events.push({ t: 'msg', text: 'A critical hit!' });
+  const pct = state.data.settings.battle.fallbackSelfDamagePercent;
+  if (pct > 0) {
+    setHp(state, side, events, me.hp - Math.max(1, Math.floor((me.maxHp * pct) / 100)));
+    events.push({ t: 'msg', text: `${label(state, side)} was hurt by the strain!` });
+  }
+  checkFaint(state, foeSide, events);
+  checkFaint(state, side, events);
+}
+
+// slot is the move's index in the creature's move list, or null for the fallback attack.
+function doMove(state, side, move, slot, events, movedFirst) {
   const b = state.data.settings.battle;
   const foeSide = other(side);
   const me = activeOf(state, side);
@@ -173,8 +214,14 @@ function doMove(state, side, move, events, movedFirst) {
     return;
   }
 
-  // The move is now used (it counts even if it then misses or fails). Draws no random numbers.
-  events.push({ t: 'move', side, idx: state.sides[side].active, move: move.id });
+  if (slot == null) {
+    doFallback(state, side, move, events);
+    return;
+  }
+  // The move is now used (it counts even if it then misses or fails), so it costs 1 PP.
+  // Draws no random numbers.
+  me.pp[slot]--;
+  events.push({ t: 'move', side, idx: state.sides[side].active, move: move.id, slot, pp: me.pp[slot] });
   events.push({ t: 'msg', text: `${label(state, side)} used ${move.name}!` });
   // Effects that are not supported yet (see UNSUPPORTED in data.js) are skipped entirely.
   const effects = supportedEffects(move);
@@ -240,34 +287,54 @@ function doMove(state, side, move, events, movedFirst) {
   checkFaint(state, side, events);
 }
 
-// Runs one full turn. Each action is { type: 'move', index } or { type: 'switch', index }.
+// Throws if a side's action is not allowed right now (the engine refuses it).
+function checkAction(state, side, a) {
+  const s = state.sides[side];
+  const f = activeOf(state, side);
+  if (!a) throw new Error('Missing action');
+  if (a.type === 'switch') {
+    const target = s.team[a.index];
+    if (!target || target.hp <= 0 || a.index === s.active) throw new Error('Invalid switch');
+  } else if (a.type === 'move') {
+    const move = Number.isInteger(a.index) ? state.data.moveById[f.moves[a.index]] : null;
+    if (!move) throw new Error('Invalid move');
+    if (!(f.pp[a.index] > 0)) throw new Error(`${f.name}'s ${move.name} has no PP left`);
+  } else if (a.type === 'fallback') {
+    if (!outOfMoves(f)) throw new Error(`${f.name} still has moves with PP left, so it cannot use the fallback attack`);
+  } else {
+    throw new Error(`Unknown action type "${a.type}"`);
+  }
+}
+
+// Runs one full turn. Each action is { type: 'move', index }, { type: 'switch', index } or
+// { type: 'fallback' } (only allowed when every move of the active creature is out of PP).
 // pickFoeSwitch(state) chooses the foe's replacement when its creature faints.
 export function runTurn(state, playerAction, foeAction, pickFoeSwitch) {
   if (state.phase !== 'choose') throw new Error(`Cannot take a turn during phase "${state.phase}"`);
   const events = [];
-  state.turn++;
   const actions = { player: playerAction, foe: foeAction };
+  // Both actions are checked before anything changes, so a refused action leaves the battle as it was.
+  for (const side of ['player', 'foe']) checkAction(state, side, actions[side]);
+  state.turn++;
   for (const side of ['player', 'foe']) activeOf(state, side).flinched = false;
 
   for (const side of ['player', 'foe']) {
     const a = actions[side];
-    if (a.type !== 'switch') continue;
-    const target = state.sides[side].team[a.index];
-    if (!target || target.hp <= 0 || a.index === state.sides[side].active) throw new Error('Invalid switch');
-    doSwitch(state, side, a.index, events);
+    if (a.type === 'switch') doSwitch(state, side, a.index, events);
   }
 
   const movers = ['player', 'foe']
-    .filter((side) => actions[side].type === 'move')
+    .filter((side) => actions[side].type === 'move' || actions[side].type === 'fallback')
     .map((side) => {
       const f = activeOf(state, side);
-      const move = state.data.moveById[f.moves[actions[side].index]];
-      if (!move) throw new Error('Invalid move');
-      return { side, move, priority: move.priority || 0, speed: effectiveSpeed(f), tie: state.rng.next() };
+      const a = actions[side];
+      const slot = a.type === 'move' ? a.index : null;
+      const move = slot == null ? fallbackMove(state.data) : state.data.moveById[f.moves[slot]];
+      return { side, move, slot, priority: move.priority || 0, speed: effectiveSpeed(f), tie: state.rng.next() };
     })
     .sort((a, b) => b.priority - a.priority || b.speed - a.speed || b.tie - a.tie);
 
-  movers.forEach((m, i) => doMove(state, m.side, m.move, events, i === 0 && movers.length > 1));
+  movers.forEach((m, i) => doMove(state, m.side, m.move, m.slot, events, i === 0 && movers.length > 1));
 
   // End-of-turn damage from burn and poison.
   const b = state.data.settings.battle;

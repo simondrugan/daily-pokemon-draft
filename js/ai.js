@@ -1,5 +1,5 @@
 // Decision making for the computer-controlled side.
-import { calcDamage, other, living, turnsActive } from './engine.js';
+import { calcDamage, other, living, outOfMoves, turnsActive } from './engine.js';
 import { effectiveness, isAttack, supportedEffects } from './data.js';
 
 function scoreMove(state, side, move) {
@@ -85,9 +85,13 @@ export function chooseAction(state, side = 'foe') {
     if (index >= 0) return { type: 'switch', index };
   }
   const me = state.sides[side].team[state.sides[side].active];
+  if (outOfMoves(me)) return { type: 'fallback' };
   let best = 0, bestScore = -1;
   me.moves.forEach((id, i) => {
+    // The random draw happens for every slot, empty or not, so the number of draws per
+    // decision does not depend on PP.
     const s = scoreMove(state, side, state.data.moveById[id]) * (0.9 + state.rng.next() * 0.2);
+    if (me.pp[i] <= 0) return; // never picks a move with no PP left
     if (s > bestScore) { bestScore = s; best = i; }
   });
   return { type: 'move', index: best };
