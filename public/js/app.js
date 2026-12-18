@@ -1,6 +1,6 @@
 // User interface: home, draft, battle and result screens.
-import { loadData, effectiveness, describeMove, isAttack, STATS } from './data.js';
-import { generateDraft, dailySeed, todayString, teamCoverage, defensiveProfile } from './draft.js';
+import { loadData, effectiveness, describeMove, isAttack, STATS, DIFFICULTIES } from './data.js';
+import { generateDraft, dailySeed, dailyOpponent, todayString, teamCoverage, defensiveProfile } from './draft.js';
 import { createBattle, runTurn, forceSwitch, activeOf, living } from './engine.js';
 import { chooseAction, chooseSwitch } from './ai.js';
 import { iconHTML } from './sprite.js';
@@ -49,6 +49,7 @@ let data;
 const app = {
   mode: 'daily', seed: 0, date: todayString(),
   draft: null, round: 0, team: [],
+  opponent: null, // the entry of data.opponents being (or about to be) challenged
   battle: null, view: null, busy: false, showSwitch: false, log: [],
   counted: false, // true while the battle in progress is today's first daily attempt
   notCounted: null, // why the current battle doesn't count: 'played', 'storage', 'random' or null
@@ -66,6 +67,15 @@ const effLabel = (m) => (m === 0 ? 'No effect' : m > 1 ? 'Super effective' : m <
 // Fixed and variable damage moves have no power value yet.
 const powerText = (m) => (m.power > 0 ? m.power : '—');
 const effClass = (m) => (m === 0 ? 'eff-none' : m > 1 ? 'eff-strong' : m < 1 ? 'eff-weak' : 'eff-neutral');
+
+// Plain text from opponents.json goes into innerHTML, so escape it.
+const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const DIFFICULTY_LABELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
+const difficultyBadge = (d) => `<span class="difficulty ${d}">${DIFFICULTY_LABELS[d] || esc(d)}</span>`;
+// Opponents easiest first; equal difficulties keep their order in opponents.json.
+const opponentsByDifficulty = () => [...data.opponents].sort((a, b) => DIFFICULTIES.indexOf(a.difficulty) - DIFFICULTIES.indexOf(b.difficulty));
+// A row of small team icons; the names are in each icon's alt text and title.
+const teamIcons = (o, size) => `<span class="team-icons">${o.team.map((slot) => { const c = data.creatureById[slot.creature]; return `<span title="${c.name}">${iconHTML(c, size)}</span>`; }).join('')}</span>`;
 
 function moveRow(id) {
   const m = data.moveById[id];
@@ -139,11 +149,12 @@ function typeChartHTML() {
 const helpHTML = () => `<h2>How to play</h2>
   <ol class="help">
     <li><b>Draft.</b> Over ${data.settings.draft.rounds} rounds you're shown ${data.settings.draft.optionsPerRound} creatures, each with a randomly rolled set of moves. Pick one per round.</li>
-    <li><b>Balance your team.</b> The coverage panel shows which attack types your team is weak to and which types you can hit hard. Check the champion's team before you pick.</li>
+    <li><b>Balance your team.</b> The coverage panel shows which attack types your team is weak to and which types you can hit hard. Check your opponent's team before you pick.</li>
     <li><b>Battle.</b> Each turn choose a move or switch creature. Faster creatures act first. Attacks that match the user's type do extra damage.</li>
     <li><b>Check a creature.</b> In battle, tap your creature or the foe to see its types, weaknesses, stat changes and moves.</li>
-    <li><b>Win</b> by knocking out all of ${data.champion.name}'s creatures.</li>
+    <li><b>Win</b> by knocking out all of your opponent's creatures.</li>
   </ol>
+  <p class="muted">The daily draft has one opponent for the day. In a random draft you choose who to challenge once your team is ready; each opponent is marked ${DIFFICULTIES.map(difficultyBadge).join(' ')}.</p>
   <p class="muted">Status effects: <b>Burn</b> halves physical damage and hurts each turn. <b>Poison</b> hurts more each turn. <b>Paralysis</b> halves speed and sometimes costs a turn. <b>Sleep</b> costs 1–3 turns.</p>
   <p class="muted">The daily draft is the same for everyone and changes at midnight UTC.</p>`;
 
@@ -164,30 +175,34 @@ function renderHome() {
   let done = '';
   if (record && typeof record.won === 'boolean') {
     const turns = Number.isInteger(record.turns) ? ` in ${record.turns} turns` : '';
-    done = `<p class="muted">Today's result: ${record.won ? '🏆 Won' : '💀 Lost'}${turns}. You can replay it for practice.</p>`;
+    // Records saved before ticket #5 have no opponent field.
+    const foe = data.opponentById[record.opponent];
+    const vs = foe ? ` against ${esc(foe.name)}` : '';
+    done = `<p class="muted">Today's result: ${record.won ? '🏆 Won' : '💀 Lost'}${vs}${turns}. You can replay it for practice.</p>`;
   } else if (record && record.started) {
     done = `<p class="muted">Today's attempt was not finished, so it counts as a loss. You can replay it for practice.</p>`;
   }
+  const today = dailyOpponent(data, app.date);
   appEl.innerHTML = `<section class="home">
     <h1>Draft six. Climb the summit.</h1>
-    <p>Pick a team one creature at a time from random options with random move sets, then battle <b>${data.champion.name}</b>.</p>
-    <p class="muted">${data.champion.intro || ''}</p>
+    <p>Pick a team one creature at a time from random options with random move sets, then battle. Today's opponent is <b>${esc(today.name)}</b> ${difficultyBadge(today.difficulty)}</p>
+    <p class="muted">${esc(today.intro || '')}</p>
     <div class="home-actions">
-      <button class="primary" id="daily">Play today's draft <small>${app.date}</small></button>
-      <button id="random">Random draft</button>
+      <button class="primary" id="daily">Play today's draft <small>${app.date} · vs ${esc(today.name)} (${DIFFICULTY_LABELS[today.difficulty] || esc(today.difficulty)})</small></button>
+      <button id="random">Random draft <small class="muted">choose your opponent</small></button>
     </div>
     ${done}
     <h2>Daily record</h2>
     ${statsPanelHTML(records)}
-    <h2>Champion's team</h2>
-    <div class="scout">${scoutHTML()}</div>
+    <h2>${esc(today.name)}'s team</h2>
+    <div class="scout">${scoutHTML(today)}</div>
   </section>`;
   $('#daily').onclick = () => startDraft('daily');
   $('#random').onclick = () => startDraft('random');
 }
 
-function scoutHTML() {
-  return data.champion.team.map((slot) => {
+function scoutHTML(opponent) {
+  return opponent.team.map((slot) => {
     const c = data.creatureById[slot.creature];
     return `<div class="scout-item">${iconHTML(c, 52)}<b>${c.name}</b><div>${typeBadges(c.types)}</div></div>`;
   }).join('');
@@ -199,6 +214,10 @@ function startDraft(mode) {
   app.mode = mode;
   app.date = todayString();
   app.seed = mode === 'daily' ? dailySeed(app.date) : (Math.random() * 2 ** 32) >>> 0;
+  // Daily: today's opponent. Random: the last opponent this browser picked, if it still exists;
+  // the player confirms or changes it on the team review screen.
+  app.opponent = mode === 'daily' ? dailyOpponent(data, app.date)
+    : data.opponentById[store.get('opponent', '')] || dailyOpponent(data, app.date);
   app.draft = generateDraft(data, app.seed);
   app.round = 0;
   app.team = [];
@@ -230,8 +249,12 @@ function renderDraft() {
       <h2>Team coverage</h2>
       <p class="muted small">Red rows are types your team struggles against. ✗ means you have no attack that hits that type hard.</p>
       ${coverageHTML(app.team)}
-      <h2>Champion's team</h2>
-      <div class="scout small">${scoutHTML()}</div>
+      ${app.mode === 'daily'
+        ? `<h2>${esc(app.opponent.name)}'s team ${difficultyBadge(app.opponent.difficulty)}</h2>
+      <div class="scout small">${scoutHTML(app.opponent)}</div>`
+        : `<h2>Opponents</h2>
+      <p class="muted small">You choose who to challenge after round ${total}.</p>
+      <ul class="opp-list">${opponentsByDifficulty().map((o) => `<li><div class="opp-line"><b>${esc(o.name)}</b>${difficultyBadge(o.difficulty)}</div>${teamIcons(o, 28)}</li>`).join('')}</ul>`}
     </aside>
   </section>`;
   appEl.querySelectorAll('.pick').forEach((btn) => {
@@ -244,14 +267,36 @@ function renderDraft() {
   });
 }
 
+// Random mode: one radio per opponent. Native radios give arrow-key movement and a single tab stop.
+function opponentPickerHTML() {
+  const items = opponentsByDifficulty().map((o) => `<label class="opp-choice">
+      <input type="radio" name="opponent" value="${esc(o.id)}" ${o === app.opponent ? 'checked' : ''}>
+      <span class="opp-body">
+        <span class="opp-line"><b>${esc(o.name)}</b>${difficultyBadge(o.difficulty)}</span>
+        <span class="muted small opp-intro">${esc(o.intro || '')}</span>
+        ${teamIcons(o, 36)}
+      </span>
+    </label>`).join('');
+  return `<fieldset class="opp-picker"><legend><h2>Choose your opponent</h2></legend>${items}</fieldset>`;
+}
+
 function renderTeamReview() {
+  const random = app.mode !== 'daily';
   appEl.innerHTML = `<section class="review">
     <h1>Your team</h1>
     <p class="muted">Tap a creature to choose who leads. Then head up the mountain.</p>
     <div class="options review-grid">${app.team.map((s, i) => `<div class="lead-pick ${i === 0 ? 'lead' : ''}" data-i="${i}">${creatureCard(s, { compact: true })}<span class="lead-tag">${i === 0 ? 'Leads' : 'Make lead'}</span></div>`).join('')}</div>
-    <div class="home-actions"><button class="primary" id="fight">Challenge ${data.champion.name}</button></div>
+    ${random ? opponentPickerHTML() : ''}
+    <div class="home-actions"><button class="primary" id="fight">Challenge ${esc(app.opponent.name)}</button></div>
     <h2>Team coverage</h2>${coverageHTML(app.team)}
   </section>`;
+  appEl.querySelectorAll('input[name="opponent"]').forEach((input) => {
+    input.onchange = () => {
+      app.opponent = data.opponentById[input.value];
+      store.set('opponent', app.opponent.id);
+      $('#fight').textContent = `Challenge ${app.opponent.name}`;
+    };
+  });
   appEl.querySelectorAll('.lead-pick').forEach((el) => {
     el.onclick = () => {
       const i = +el.dataset.i;
@@ -277,11 +322,11 @@ function startBattle() {
     if (!records) app.notCounted = 'storage';
     else if (app.date in records) app.notCounted = 'played';
     else {
-      app.counted = store.set('daily:' + app.date, { started: true });
+      app.counted = store.set('daily:' + app.date, { started: true, opponent: app.opponent.id });
       app.notCounted = app.counted ? null : 'storage';
     }
   }
-  app.battle = createBattle(data, app.team, hashString('battle:' + app.seed + ':' + Date.now()));
+  app.battle = createBattle(data, app.team, hashString('battle:' + app.seed + ':' + Date.now()), app.opponent);
   // app.view is the played-back state: what the player has seen so far. Static facts are
   // copied in here once; the foe's moves are not, they only appear in `seen` as they are used.
   const snap = (side) => ({
@@ -296,7 +341,7 @@ function startBattle() {
     seen: app.battle.sides[side].team.map(() => new Set()),
   });
   app.view = { player: snap('player'), foe: snap('foe') };
-  app.log = [`${data.champion.name} wants to battle!`];
+  app.log = [`${esc(app.opponent.name)} wants to battle!`];
   app.busy = false;
   app.showSwitch = false;
   renderBattle();
@@ -314,6 +359,7 @@ function renderBattle() {
       <div class="f-sprite"></div>
     </div>`;
   appEl.innerHTML = `<section class="battle">
+    <p class="battle-vs">vs <b>${esc(app.opponent.name)}</b> ${difficultyBadge(app.opponent.difficulty)}</p>
     <div class="field">${side('foe')}${side('player')}</div>
     <div class="battle-bar">
       <div class="speed" role="group" aria-label="Battle speed">${SPEEDS.map((s) => `<button data-speed="${s.id}" class="${s.id === app.speed ? 'on' : ''}">${s.label}</button>`).join('')}</div>
@@ -396,7 +442,7 @@ function detailsHTML(side) {
   const c = data.creatureById[f.id];
   const hp = v.hp[i];
   const st = v.status[i];
-  const owner = side === 'player' ? 'Your creature' : `${data.champion.name}'s creature`;
+  const owner = side === 'player' ? 'Your creature' : `${esc(app.opponent.name)}'s creature`;
   const moves = side === 'player' ? f.moves : [...v.seen[i]];
   const moveList = moves.length
     ? `<ul class="moves">${moves.map(moveRow).join('')}</ul>`
@@ -537,7 +583,7 @@ function saveDailyResult() {
   app.counted = false;
   const record = store.get('daily:' + app.date, null);
   if (record && typeof record.won === 'boolean') return; // never overwrite a finished day
-  if (!store.set('daily:' + app.date, { won: app.battle.winner === 'player', turns: app.battle.turn })) app.notCounted = 'storage';
+  if (!store.set('daily:' + app.date, { won: app.battle.winner === 'player', turns: app.battle.turn, opponent: app.opponent.id })) app.notCounted = 'storage';
 }
 
 function renderResult() {
@@ -552,17 +598,19 @@ function renderResult() {
   };
   const statsNote = NOTES[app.notCounted] ? `<p class="muted small">${NOTES[app.notCounted]}</p>` : '';
   const records = store.dailyRecords();
-  const share = `Summit Draft ${app.mode === 'daily' ? app.date : '(random)'}\n${won ? '🏆 Beat' : '💀 Lost to'} ${data.champion.name} in ${b.turn} turns\nMe ${mine}\nVs ${theirs}`;
+  const o = app.opponent;
+  const level = DIFFICULTY_LABELS[o.difficulty] || o.difficulty;
+  const share = `Summit Draft ${app.mode === 'daily' ? app.date : '(random)'}\n${won ? '🏆 Beat' : '💀 Lost to'} ${o.name} (${level}) in ${b.turn} turns\nMe ${mine}\nVs ${theirs}`;
   appEl.innerHTML = `<section class="result">
     <h1>${won ? '🏆 You reached the summit!' : '💀 The summit holds.'}</h1>
-    <p>${won ? `You beat ${data.champion.name}` : `${data.champion.name} won`} in ${b.turn} turns.</p>
-    <pre class="share">${share}</pre>
+    <p>${won ? `You beat <b>${esc(o.name)}</b>` : `<b>${esc(o.name)}</b> won`} ${difficultyBadge(o.difficulty)} in ${b.turn} turns.</p>
+    <pre class="share">${esc(share)}</pre>
     <h2>Daily record</h2>
     ${statsPanelHTML(records)}
     ${records ? statsNote : ''}
     <div class="home-actions">
       <button class="primary" id="share">Copy result</button>
-      <button id="rematch">Rematch with this team</button>
+      <button id="rematch">Rematch ${esc(o.name)}</button>
       <button id="new">New random draft</button>
       <button id="home2">Home</button>
     </div>
