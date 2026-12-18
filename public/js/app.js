@@ -72,6 +72,9 @@ const effClass = (m) => (m === 0 ? 'eff-none' : m > 1 ? 'eff-strong' : m < 1 ? '
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const DIFFICULTY_LABELS = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
 const difficultyBadge = (d) => `<span class="difficulty ${d}">${DIFFICULTY_LABELS[d] || esc(d)}</span>`;
+// The opponent with this id, or null. Ids come from browser storage, so they may be missing,
+// stale or anything at all (e.g. "constructor"): only the opponents' own ids count.
+const opponentFor = (id) => (typeof id === 'string' && Object.hasOwn(data.opponentById, id) ? data.opponentById[id] : null);
 // Opponents easiest first; equal difficulties keep their order in opponents.json.
 const opponentsByDifficulty = () => [...data.opponents].sort((a, b) => DIFFICULTIES.indexOf(a.difficulty) - DIFFICULTIES.indexOf(b.difficulty));
 // A row of small team icons; the names are in each icon's alt text and title.
@@ -176,7 +179,7 @@ function renderHome() {
   if (record && typeof record.won === 'boolean') {
     const turns = Number.isInteger(record.turns) ? ` in ${record.turns} turns` : '';
     // Records saved before ticket #5 have no opponent field.
-    const foe = data.opponentById[record.opponent];
+    const foe = opponentFor(record.opponent);
     const vs = foe ? ` against ${esc(foe.name)}` : '';
     done = `<p class="muted">Today's result: ${record.won ? '🏆 Won' : '💀 Lost'}${vs}${turns}. You can replay it for practice.</p>`;
   } else if (record && record.started) {
@@ -217,7 +220,7 @@ function startDraft(mode) {
   // Daily: today's opponent. Random: the last opponent this browser picked, if it still exists;
   // the player confirms or changes it on the team review screen.
   app.opponent = mode === 'daily' ? dailyOpponent(data, app.date)
-    : data.opponentById[store.get('opponent', '')] || dailyOpponent(data, app.date);
+    : opponentFor(store.get('opponent', null)) || dailyOpponent(data, app.date);
   app.draft = generateDraft(data, app.seed);
   app.round = 0;
   app.team = [];
@@ -292,7 +295,7 @@ function renderTeamReview() {
   </section>`;
   appEl.querySelectorAll('input[name="opponent"]').forEach((input) => {
     input.onchange = () => {
-      app.opponent = data.opponentById[input.value];
+      app.opponent = opponentFor(input.value) || app.opponent;
       store.set('opponent', app.opponent.id);
       $('#fight').textContent = `Challenge ${app.opponent.name}`;
     };
@@ -341,7 +344,7 @@ function startBattle() {
     seen: app.battle.sides[side].team.map(() => new Set()),
   });
   app.view = { player: snap('player'), foe: snap('foe') };
-  app.log = [`${esc(app.opponent.name)} wants to battle!`];
+  app.log = [`${app.opponent.name} wants to battle!`];
   app.busy = false;
   app.showSwitch = false;
   renderBattle();
@@ -467,7 +470,8 @@ function openDetails(side, opener) {
 function renderLog() {
   const el = $('#log');
   if (!el) return;
-  el.innerHTML = app.log.slice(-40).map((l) => `<p>${l}</p>`).join('');
+  // Log lines are plain text (engine messages hold opponent and creature names), so escape them all.
+  el.innerHTML = app.log.slice(-40).map((l) => `<p>${esc(l)}</p>`).join('');
   el.scrollTop = el.scrollHeight;
 }
 
