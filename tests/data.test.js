@@ -204,6 +204,10 @@ test('a random status effect needs a non-empty list of real statuses as its opti
   assert.ok(random({ options: ['burn', 'itchy'] }).some((e) => e.startsWith('moves.json: move "probe" random status "options" lists "itchy", which is not a status a creature can have')));
   assert.ok(random({ options: ['burn', 'random'] }).some((e) => e.includes('lists "random", which is not a status a creature can have')));
   assert.ok(random({ options: ['burn', 'burn'] }).some((e) => e.includes('lists a status twice')));
+  // "options" on any other status would be silently ignored, so it is reported.
+  assert.deepEqual(withEffects([{ type: 'status', status: 'burn', options: ['burn', 'freeze'] }]), [
+    'moves.json: move "probe" has a "burn" status effect with "options", but options only work with status "random" (remove "options", or set "status": "random" to pick one of them)',
+  ]);
 });
 
 test('the new battle settings are required numbers in sensible ranges', () => {

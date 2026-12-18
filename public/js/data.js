@@ -207,7 +207,9 @@ export function validate(raw) {
 // A status effect names a status a creature can have, or "random" with a list of "options".
 function validateStatusEffect(at, e) {
   if (e.status !== RANDOM_STATUS) {
-    return STATUSES.includes(e.status) ? [] : [`${at} has unknown status "${e.status}" (use one of ${STATUSES.join(', ')}, or "${RANDOM_STATUS}" with "options")`];
+    const errors = STATUSES.includes(e.status) ? [] : [`${at} has unknown status "${e.status}" (use one of ${STATUSES.join(', ')}, or "${RANDOM_STATUS}" with "options")`];
+    if ('options' in e) errors.push(`${at} has a "${e.status}" status effect with "options", but options only work with status "${RANDOM_STATUS}" (remove "options", or set "status": "${RANDOM_STATUS}" to pick one of them)`);
+    return errors;
   }
   const example = '["burn", "paralysis", "freeze"]';
   if (!Array.isArray(e.options) || !e.options.length) {

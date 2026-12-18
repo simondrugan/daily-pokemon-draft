@@ -1,5 +1,5 @@
 // User interface: home, draft, battle and result screens.
-import { loadData, effectiveness, describeMove, isAttack, STATS } from './data.js';
+import { loadData, effectiveness, describeMove, isAttack, STATS, STAGE_KEYS, zeroStages } from './data.js';
 import { generateDraft, dailySeed, todayString, teamCoverage, defensiveProfile } from './draft.js';
 import { createBattle, runTurn, forceSwitch, activeOf, living } from './engine.js';
 import { chooseAction, chooseSwitch } from './ai.js';
@@ -10,7 +10,6 @@ import { summarize } from './stats.js';
 const $ = (sel, root = document) => root.querySelector(sel);
 const appEl = $('#app');
 const STAT_LABELS = { hp: 'HP', atk: 'Atk', def: 'Def', spa: 'SpA', spd: 'SpD', spe: 'Spe', accuracy: 'Acc', evasion: 'Eva' };
-const ZERO_STAGES = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0, accuracy: 0, evasion: 0 };
 const STATUS_NAMES = { burn: 'Burned', poison: 'Poisoned', 'badly-poisoned': 'Badly poisoned', paralysis: 'Paralysed', sleep: 'Asleep', freeze: 'Frozen' };
 const STATUS_LABELS = { burn: 'BRN', poison: 'PSN', 'badly-poisoned': 'TOX', paralysis: 'PAR', sleep: 'SLP', freeze: 'FRZ' };
 const SPEEDS = [
@@ -144,7 +143,7 @@ const helpHTML = () => `<h2>How to play</h2>
     <li><b>Check a creature.</b> In battle, tap your creature or the foe to see its types, weaknesses, stat changes and moves.</li>
     <li><b>Win</b> by knocking out all of ${data.champion.name}'s creatures.</li>
   </ol>
-  <p class="muted">Status effects: <b>Burn</b> halves physical damage and hurts each turn. <b>Poison</b> hurts more each turn. <b>Paralysis</b> halves speed and sometimes costs a turn. <b>Sleep</b> costs ${data.settings.battle.sleepMinTurns}–${data.settings.battle.sleepMaxTurns} turns. <b>Freeze</b> stops it moving until it thaws (${data.settings.battle.freezeThawChancePercent}% chance each turn). <b>Bad poison</b> hurts more every turn it stays in.</p>
+  <p class="muted">Status effects: <b>Burn</b> halves physical damage and hurts each turn. <b>Poison</b> hurts more than burn each turn. <b>Paralysis</b> halves speed and sometimes costs a turn. <b>Sleep</b> costs ${data.settings.battle.sleepMinTurns}–${data.settings.battle.sleepMaxTurns} turns. <b>Freeze</b> stops it moving until it thaws (${data.settings.battle.freezeThawChancePercent}% chance each turn). <b>Bad poison</b> hurts more every turn it stays in.</p>
   <p class="muted">Stat changes: <b>Acc</b> (accuracy) raises the user's chance to hit; <b>Eva</b> (evasion) makes it harder to hit. Changes reset when a creature switches out.</p>
   <p class="muted">The daily draft is the same for everyone and changes at midnight UTC.</p>`;
 
@@ -293,7 +292,7 @@ function startBattle() {
     })),
     hp: app.battle.sides[side].team.map((f) => f.hp),
     status: app.battle.sides[side].team.map(() => null),
-    stages: app.battle.sides[side].team.map(() => ({ ...ZERO_STAGES })),
+    stages: app.battle.sides[side].team.map(() => zeroStages()),
     seen: app.battle.sides[side].team.map(() => new Set()),
   });
   app.view = { player: snap('player'), foe: snap('foe') };
@@ -386,7 +385,7 @@ function refreshField(newSprites = false) {
 // Details panel for the active creature on one side. Built only from app.view (the played-back
 // state), never from app.battle, which runs ahead of the animation and knows the foe's moves.
 function stagesText(stages) {
-  const parts = Object.keys(ZERO_STAGES).filter((s) => stages[s]).map((s) => `${STAT_LABELS[s]} ${stages[s] > 0 ? '+' : '−'}${Math.abs(stages[s])}`);
+  const parts = STAGE_KEYS.filter((s) => stages[s]).map((s) => `${STAT_LABELS[s]} ${stages[s] > 0 ? '+' : '−'}${Math.abs(stages[s])}`);
   return parts.length ? parts.join(' · ') : 'No stat changes';
 }
 
@@ -517,7 +516,7 @@ async function act(fn) {
       }
       // Same as doSwitch in engine.js: the creature leaving loses its stat changes.
       const v = app.view[e.side];
-      v.stages[v.active] = { ...ZERO_STAGES };
+      v.stages[v.active] = zeroStages();
       v.active = e.idx;
       refreshField();
     } else if (e.t === 'anim' && ms) {
