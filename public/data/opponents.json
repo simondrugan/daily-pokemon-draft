@@ -1,6 +1,36 @@
 {
   "opponents": [
     {
+      "id": "tamsin",
+      "name": "Trail Guide Tamsin",
+      "intro": "Tamsin leads new climbers up the lower trail and is happy to spar on the way.",
+      "difficulty": "easy",
+      "statMultiplier": 0.95,
+      "team": [
+        { "creature": "sparkit",    "moves": ["spark", "discharge", "swift", "dart-strike"] },
+        { "creature": "coilet",     "moves": ["toxin-prod", "acid", "bite", "glare"] },
+        { "creature": "tidecrest",  "moves": ["liquidation", "surf", "bite", "brisk-douse"] },
+        { "creature": "cushiorb",   "moves": ["round", "radiant-flash", "sing", "swift"] },
+        { "creature": "dunemole",   "moves": ["fitful-stomp", "bulldoze", "jagged-spire", "stone-tumble"] },
+        { "creature": "pyrovane",   "moves": ["flamethrower", "kindling-rush", "bite", "slash"] }
+      ]
+    },
+    {
+      "id": "okane",
+      "name": "Ridgewarden Okane",
+      "intro": "Okane guards the halfway ridge. Only climbers who get past her see the summit.",
+      "difficulty": "medium",
+      "statMultiplier": 1.0,
+      "team": [
+        { "creature": "hexsage",    "moves": ["mind-jolt", "psychic", "vital-sphere", "static-snare"] },
+        { "creature": "cinderpup",  "moves": ["flamethrower", "cinder-roll", "searing-bite", "spirit-fire"] },
+        { "creature": "thornrake",  "moves": ["ooze-grenade", "grove-covenant", "venom-dust", "slumber-dust"] },
+        { "creature": "tidecrest",  "moves": ["surf", "liquidation", "bite", "brisk-douse"] },
+        { "creature": "brawnick",   "moves": ["slab-smash", "ankle-trip", "stone-tumble", "blazing-fist"] },
+        { "creature": "rubbleton",  "moves": ["stone-tumble", "fitful-stomp", "bulldoze", "slab-smash"] }
+      ]
+    },
+    {
       "id": "sable",
       "name": "Champion Sable",
       "intro": "Sable has held the summit for years. Nobody has seen her lose.",
