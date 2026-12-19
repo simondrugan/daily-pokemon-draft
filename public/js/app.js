@@ -477,7 +477,12 @@ function renderControls() {
   if (locked) {
     const m = locked.type === 'move' ? data.moveById[me.moves[locked.index]] : null;
     const label = m ? `Continue: ${m.name}` : 'Recharging…';
-    const note = m ? `${m.name} will strike this turn` : `${me.name} must rest this turn`;
+    // PP from the played-back view, like the move buttons. The second turn uses no PP, so it
+    // may read 0 here and still strike.
+    const pv = app.view.player;
+    const note = m
+      ? `${m.name} will strike this turn · ${ppHTML(pv.pp[pv.active][locked.index], pv.team[pv.active].maxPp[locked.index])}`
+      : `${me.name} must rest this turn`;
     el.innerHTML = `<button class="primary locked-btn" id="locked" aria-describedby="locked-note">
       <b>${label}</b> <small id="locked-note">${note}</small></button>
       <button id="switch" disabled title="${me.name} can't switch out this turn">Switch creature</button>`;

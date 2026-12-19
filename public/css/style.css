@@ -185,6 +185,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
 @keyframes charge-glow { 40% { filter: drop-shadow(0 0 14px var(--accent)) brightness(1.2); } }
 .locked-btn { display: grid; gap: .1rem; text-align: left; }
 .locked-btn small { font-size: .85rem; font-weight: 500; }
+/* On the accent background the usual muted / low / empty PP colours would not be readable. */
+.locked-btn .pp, .locked-btn .pp.pp-low, .locked-btn .pp.pp-empty { color: inherit; font-size: inherit; }
 .eff { font-size: .75rem; font-weight: 700; }
 small.eff-strong, .eff-strong-t { color: var(--good); }
 small.eff-weak, .eff-weak-t { color: var(--bad); }
