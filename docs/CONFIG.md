@@ -75,11 +75,15 @@ Effects:
 | `heal` | `{"type": "heal", "percent": 50}` | User heals that share of its max HP |
 | `flinch` | `{"type": "flinch", "chance": 30}` | Foe loses its turn if it has not moved yet |
 | `highCrit` | `{"type": "highCrit"}` | Higher critical-hit chance (`highCritChancePercent` in settings.json instead of `critChancePercent`) |
+| `protect` | `{"type": "protect"}` | Shields the user from the foe's moves for the rest of the turn, see "Protect, two-turn and recharge moves" below |
+| `twoTurn` | `{"type": "twoTurn"}` | Charges on the first turn and strikes on the second, see below |
+| `recharge` | `{"type": "recharge"}` | After it hits, the user loses its next turn, see below |
 
 `chance` is a percent and can be left out for "always".
 
 These examples are taken from real moves: `blade-waltz` (stage), `body-ram` (recoil), `absorb`
-(drain), `dawn-glow` (heal), `bite` (flinch). A stage effect on `foe` with a negative number,
+(drain), `dawn-glow` (heal), `bite` (flinch), `protect` (protect), `dig` (twoTurn),
+`colossal-ram` (recharge). A stage effect on `foe` with a negative number,
 like `growl`'s `{"type": "stage", "target": "foe", "stat": "atk", "stages": -1}`, lowers the
 foe's stat.
 
@@ -89,7 +93,8 @@ Each move can be used `pp` times per battle; every creature starts the battle wi
 full.
 
 - Every attempted move costs 1 PP, even if it misses or nothing happens.
-- A turn lost to sleep, paralysis or flinching costs nothing.
+- A two-turn move costs 1 PP on its charge turn and nothing on the turn it strikes.
+- A turn lost to sleep, paralysis or flinching costs nothing, and neither does a recharge turn.
 - PP stays with the creature when it switches out and back in.
 
 When a creature has no PP left on any of its moves, it uses the fallback attack instead. Its
@@ -97,6 +102,50 @@ name comes from `battle.fallbackName` (currently **Desperate Strike**). It has n
 physical, never misses and uses the normal damage formula with `battle.fallbackPower` as its
 power. Afterwards the user loses `battle.fallbackSelfDamagePercent` of its max HP (at least 1 HP,
 unless the percent is `0`) and can faint from it. The name and both numbers are in settings.json.
+
+### Protect, two-turn and recharge moves
+
+These three effects change when a move does its work. This is the real `protect` line:
+
+```json
+{"id": "protect", "name": "Protect", "type": "normal", "category": "status", "power": 0, "accuracy": null, "pp": 10, "priority": 4, "effects": [{"type": "protect"}], "description": "Protects the user from most moves this turn; may fail if used repeatedly. Priority +4.", "inLatestEdition": true},
+```
+
+**`protect`** shields the user for the rest of the turn. While shielded, the foe's attacks,
+the foe's status moves aimed at it (such as `growl`) and the fallback attack do nothing; the
+battle says "... protected itself!". The foe's moves that only affect the foe itself (such as a
+self-heal or a stat raise on `self`) still work.
+
+- It only works if the user moves first that turn. If the foe has already moved, it fails
+  ("But it failed!"). That is why `protect` and `detect` have `"priority": 4`.
+- Used again right after it worked, it is less likely to work. The chance is
+  `protectRepeatChancePercent` (settings.json, `battle` section) to the power of the number of
+  Protects in a row that worked. With `33`: the second in a row works 33% of the time, the
+  third about 11%, the fourth about 4%.
+- The row ends on any turn without a working Protect: another move, a failed Protect, a lost
+  turn, or leaving battle.
+
+**`twoTurn`** moves, like `dig`, spend the first turn charging ("... is gathering power!") and
+strike on the second.
+
+- The charge turn costs 1 PP and never misses. The strike costs no PP and rolls for accuracy as
+  usual, so it can miss or be blocked by Protect.
+- On the strike turn the creature must use that move: it cannot pick another move or switch out.
+- If the creature is asleep, paralysed or flinches on the strike turn, the charge is lost (the PP
+  spent on the charge is not given back). Fainting or leaving battle also loses it.
+
+**`recharge`** moves, like `colossal-ram`, cost the user its next turn ("... must recharge!")
+if they hit. The user cannot move or switch out on that turn.
+
+- This also happens when the hit knocked the foe out: the recharge turn is then spent against
+  the next creature the foe sends in.
+- After a miss, or when blocked by Protect, there is no recharge turn.
+
+Not done yet (ticket #14): creatures are not hidden from attacks while charging (`dig`, `fly`,
+`dive`, `bounce`), charge-turn stat raises (`cranium-charge`, `starfall-ray`) do not happen,
+sunlight does not skip the charge (`sunlight-lance`, `sunlight-sabre`), and no move breaks
+through Protect yet (`vanishing-strike` is blocked like any other). The move descriptions
+already mention these; the game's move list describes only what the battle does.
 
 ### Attacks with no power
 
@@ -122,7 +171,7 @@ In the move list they are shown as "Special effect (not in battle yet)".
 
 | Kind | Names accepted but not in battle yet |
 |---|---|
-| Effect `type` | `ohko`, `trap`, `twoTurn`, `recharge`, `weather`, `terrain`, `multiHit`, `confuse`, `switchOut`, `protect`, `selfFaint`, `hazard`, `screen`, `forceSwitch`, `alwaysCrit` |
+| Effect `type` | `ohko`, `trap`, `weather`, `terrain`, `multiHit`, `confuse`, `switchOut`, `selfFaint`, `hazard`, `screen`, `forceSwitch`, `alwaysCrit` |
 | `status` | `freeze`, `badly-poisoned`, `random` |
 | `stage` stat | `accuracy`, `evasion` |
 
@@ -231,6 +280,12 @@ all of the champion's stats: `1.0` is an even fight, `1.1` is hard.
   - `fallbackPower` — its power: a number above `0` (currently `40`).
   - `fallbackSelfDamagePercent` — the share of its max HP the user loses after using it: a
     number from `0` to `100` (currently `25`).
+
+  One more, also required, controls Protect (see "Protect, two-turn and recharge moves" above):
+  - `protectRepeatChancePercent` — the percent chance that Protect works again when used right
+    after it worked: a whole number from `0` to `100` (currently `33`). `0` means it never works
+    twice in a row; `100` means it always does. Each further Protect in a row multiplies the
+    chance again.
 - `ai` — when the champion switches out of a bad matchup, see below.
 - `statusImmunity` — which types cannot be given which status.
 
