@@ -179,6 +179,12 @@ main { max-width: 1180px; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
 .fallback-btn span { font-size: .78rem; font-weight: 500; }
 .f-sprite.desperate .sprite { animation: desperate-glow .6s ease-out; }
 @keyframes desperate-glow { 40% { filter: drop-shadow(0 0 12px var(--bad)) saturate(1.6); } }
+.f-sprite.shielded .sprite { animation: shield-glow .6s ease-out; }
+@keyframes shield-glow { 40% { filter: drop-shadow(0 0 14px #6cb4ff) brightness(1.15); } }
+.f-sprite.charging .sprite { animation: charge-glow .6s ease-out; }
+@keyframes charge-glow { 40% { filter: drop-shadow(0 0 14px var(--accent)) brightness(1.2); } }
+.locked-btn { display: grid; gap: .1rem; text-align: left; }
+.locked-btn small { font-size: .85rem; font-weight: 500; }
 .eff { font-size: .75rem; font-weight: 700; }
 small.eff-strong, .eff-strong-t { color: var(--good); }
 small.eff-weak, .eff-weak-t { color: var(--bad); }

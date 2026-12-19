@@ -21,14 +21,14 @@ const TURN_LIMIT = 500;
 // Event types that act() in public/js/app.js plays back (its if/else chain on `e.t`).
 // 'stages' and 'move' update app.view for the creature details panel (ticket #3); 'move' also
 // updates the PP shown on the move buttons, and 'fallback' flashes the attacker (ticket #2).
-const PLAYED_EVENTS = new Set(['msg', 'hp', 'status', 'faint', 'switch', 'anim', 'stages', 'move', 'fallback']);
+// 'protect', 'blocked' and 'charge' flash the creature's sprite (ticket #11).
+const PLAYED_EVENTS = new Set(['msg', 'hp', 'status', 'faint', 'switch', 'anim', 'stages', 'move', 'fallback', 'protect', 'blocked', 'charge']);
 // Event types the engine emits that act() in public/js/app.js deliberately has no branch for:
 // the end of the battle is read from state.phase/state.winner rather than from 'over'.
-// The timing-move events (ticket #11: 'protect', 'blocked', 'charge', 'recharge') are each
-// followed by a 'msg' that tells the player what happened, so the log needs no extra code;
-// move them to PLAYED_EVENTS if act() gains a branch for them.
+// 'recharge' (ticket #11) is followed by a 'msg' that tells the player what happened, and the
+// locked button is read from lockedAction() after playback, so it needs no branch either.
 // Anything else is unknown and fails.
-const UNPLAYED_EVENTS = new Set(['over', 'protect', 'blocked', 'charge', 'recharge']);
+const UNPLAYED_EVENTS = new Set(['over', 'recharge']);
 
 const SEEDS = [
   0, 1, 2, 3, 7, 42, 99, 123, 777, 1000, 2024, 4242, 31337, 65535, 99991,
