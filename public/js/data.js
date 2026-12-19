@@ -5,7 +5,7 @@ export const STATS = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
 export const STAGE_STATS = ['atk', 'def', 'spa', 'spd', 'spe'];
 export const STATUSES = ['burn', 'poison', 'paralysis', 'sleep'];
 export const CATEGORIES = ['physical', 'special', 'status'];
-const EFFECT_TYPES = ['status', 'stage', 'recoil', 'drain', 'heal', 'flinch', 'highCrit'];
+const EFFECT_TYPES = ['status', 'stage', 'recoil', 'drain', 'heal', 'flinch', 'highCrit', 'protect', 'twoTurn', 'recharge'];
 
 // NOT YET SUPPORTED IN BATTLE.
 // The move list uses these names, but the battle engine does not run them yet. The checker
@@ -18,8 +18,8 @@ const EFFECT_TYPES = ['status', 'stage', 'recoil', 'drain', 'heal', 'flinch', 'h
 // ("highCrit": true) it raises the critical-hit chance. "alwaysCrit" is not supported yet.
 export const UNSUPPORTED = {
   effects: [
-    'ohko', 'trap', 'twoTurn', 'recharge', 'weather', 'terrain', 'multiHit',
-    'confuse', 'switchOut', 'protect', 'selfFaint', 'hazard', 'screen', 'forceSwitch', 'alwaysCrit',
+    'ohko', 'trap', 'weather', 'terrain', 'multiHit',
+    'confuse', 'switchOut', 'selfFaint', 'hazard', 'screen', 'forceSwitch', 'alwaysCrit',
   ],
   statuses: ['freeze', 'badly-poisoned', 'random'],
   stats: ['accuracy', 'evasion'],
@@ -188,6 +188,10 @@ export function validate(raw) {
   if (!(isNum(battle.fallbackSelfDamagePercent) && battle.fallbackSelfDamagePercent >= 0 && battle.fallbackSelfDamagePercent <= 100)) {
     errors.push('settings.json: battle.fallbackSelfDamagePercent must be a number from 0 to 100 (the share of its max HP a creature loses when it uses the fallback attack)');
   }
+  const repeat = battle.protectRepeatChancePercent;
+  if (!(Number.isInteger(repeat) && repeat >= 0 && repeat <= 100)) {
+    errors.push(`settings.json: battle.protectRepeatChancePercent is ${repeat === undefined ? 'missing' : JSON.stringify(repeat)}, but it must be a whole number from 0 to 100 (the percent chance that Protect works again when used right after it worked; 0 means never twice in a row)`);
+  }
   errors.push(...validateAi(raw.settings.ai));
   for (const [status, list] of Object.entries(raw.settings.statusImmunity || {})) {
     if (!STATUSES.includes(status)) errors.push(`settings.json: statusImmunity has unknown status "${status}"`);
@@ -265,6 +269,9 @@ export function describeMove(move) {
     if (e.type === 'drain') parts.push(`Heals the user for ${e.percent}% of the damage dealt`);
     if (e.type === 'heal') parts.push(`Restores ${e.percent}% of max HP`);
     if (e.type === 'flinch') parts.push(cap('make the foe flinch'));
+    if (e.type === 'protect') parts.push('Shields the user this turn; less likely to work if used in a row');
+    if (e.type === 'twoTurn') parts.push('Charges on the first turn, strikes on the second');
+    if (e.type === 'recharge') parts.push('User must rest next turn');
   }
   // An attack with no power (fixed or variable damage) deals nothing until #10 is built.
   if (move.category !== 'status' && !isAttack(move)) parts.push('Damage not in battle yet');

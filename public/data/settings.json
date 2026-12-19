@@ -22,7 +22,8 @@
     "sleepMaxTurns": 3,
     "fallbackPower": 40,
     "fallbackSelfDamagePercent": 25,
-    "fallbackName": "Desperate Strike"
+    "fallbackName": "Desperate Strike",
+    "protectRepeatChancePercent": 33
   },
   "ai": {
     "switchEagerness": 60,

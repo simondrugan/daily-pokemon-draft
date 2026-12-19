@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTestData, loadFixtureData } from './helpers.js';
-import { createBattle, runTurn, forceSwitch, calcDamage, living, activeOf, stageMult, usableMoves, outOfMoves, fallbackMove } from '../public/js/engine.js';
+import { createBattle, runTurn, forceSwitch, calcDamage, living, activeOf, stageMult, usableMoves, outOfMoves, fallbackMove, lockedAction } from '../public/js/engine.js';
 import { chooseAction, chooseSwitch } from '../public/js/ai.js';
 import { generateDraft } from '../public/js/draft.js';
 import { makeRng } from '../public/js/rng.js';
@@ -15,8 +15,11 @@ const idle = withChampion([{ creature: 'copyclay', moves: ['mimic-dance'] }]);
 const msgs = (events) => events.filter((e) => e.t === 'msg').map((e) => e.text);
 const snapshot = (f) => JSON.stringify({ hp: f.hp, stages: f.stages, status: f.status });
 // The player's action for the n-th turn of a scripted battle: cycles through the moves that
-// still have PP, and uses the fallback attack once all are empty.
+// still have PP, and uses the fallback attack once all are empty. A locked creature (recharging
+// or finishing a two-turn move) takes its locked action.
 const pilot = (state, n) => {
+  const locked = lockedAction(state, 'player');
+  if (locked) return locked;
   const usable = usableMoves(activeOf(state, 'player'));
   return usable.length ? { type: 'move', index: usable[n % usable.length] } : { type: 'fallback' };
 };
@@ -42,8 +45,13 @@ test('stat stages scale symmetrically', () => {
 });
 
 test('a status move with only unsupported effects (or none) says "But nothing happened!" and changes nothing', () => {
-  for (const moveId of ['fog-veil', 'mimic-dance']) {
-    const state = createBattle(idle, [{ creature: 'wispling', moves: [moveId] }], 7);
+  // Fog Veil used to be the example here; its protect now runs in battle (#11), so the evasion
+  // raise it also has stands on its own as the unsupported-only move.
+  const mist = { id: 'test-mist', name: 'Test Mist', type: 'normal', category: 'status', power: 0, accuracy: null, pp: 10,
+    effects: [{ type: 'stage', target: 'self', stat: 'evasion', stages: 1 }] };
+  const d = { ...idle, moveById: { ...idle.moveById, [mist.id]: mist } };
+  for (const moveId of ['test-mist', 'mimic-dance']) {
+    const state = createBattle(d, [{ creature: 'wispling', moves: [moveId] }], 7);
     const before = [snapshot(activeOf(state, 'player')), snapshot(activeOf(state, 'foe'))];
     const events = runTurn(state, { type: 'move', index: 0 }, { type: 'move', index: 0 });
     const text = msgs(events);
@@ -301,9 +309,9 @@ function playRandomBattles(d, count) {
       }
       const bench = living(state, 'player').filter((i) => i !== state.sides.player.active);
       const usable = usableMoves(activeOf(state, 'player'));
-      const action = bench.length && rng.chance(10)
+      const action = lockedAction(state, 'player') || (bench.length && rng.chance(10)
         ? { type: 'switch', index: rng.pick(bench) }
-        : usable.length ? { type: 'move', index: rng.pick(usable) } : { type: 'fallback' };
+        : usable.length ? { type: 'move', index: rng.pick(usable) } : { type: 'fallback' });
       const events = runTurn(state, action, chooseAction(state), chooseSwitch);
       assert.ok(events.length > 0);
       for (const e of events) {

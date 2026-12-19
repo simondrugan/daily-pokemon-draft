@@ -148,7 +148,8 @@ test('every fixture move can be described, and unsupported effects are flagged b
     assert.equal(typeof text, 'string');
     assert.ok(!text.includes('undefined'), `${m.id}: "${text}"`);
   }
-  assert.equal(describeMove(data.moveById['fog-veil']), 'Special effect (not in battle yet)');
+  // Fog Veil's protect runs in battle (ticket #11); its evasion raise does not yet.
+  assert.equal(describeMove(data.moveById['fog-veil']), 'Shields the user this turn; less likely to work if used in a row. Special effect (not in battle yet)');
   assert.equal(describeMove(data.moveById['rime-spray']), 'Special effect (not in battle yet)');
   assert.equal(describeMove(data.moveById['cinder-flick']), '10% chance to burn the foe');
   assert.equal(describeMove(data.moveById['mimic-dance']), '');
@@ -205,4 +206,38 @@ test('the shipped moves all have a valid pp and the shipped settings have all fa
   assert.ok(raw.settings.battle.fallbackPower > 0);
   assert.ok(raw.settings.battle.fallbackSelfDamagePercent >= 0 && raw.settings.battle.fallbackSelfDamagePercent <= 100);
   assert.doesNotThrow(() => loadTestData());
+});
+
+test('protect, twoTurn and recharge are supported in battle and described in plain words (#11)', () => {
+  for (const type of ['protect', 'twoTurn', 'recharge']) {
+    assert.ok(!UNSUPPORTED.effects.includes(type), type);
+    assert.equal(isSupportedEffect({ type }), true, type);
+  }
+  const status = { category: 'status', power: 0 };
+  const attack = { category: 'physical', power: 90 };
+  assert.equal(describeMove({ ...status, effects: [{ type: 'protect' }] }), 'Shields the user this turn; less likely to work if used in a row');
+  assert.equal(describeMove({ ...attack, effects: [{ type: 'twoTurn' }] }), 'Charges on the first turn, strikes on the second');
+  assert.equal(describeMove({ ...attack, effects: [{ type: 'recharge' }] }), 'User must rest next turn');
+  // Shipped moves that only have these effects no longer say "not in battle yet".
+  const shipped = loadTestData().moveById;
+  for (const id of ['protect', 'detect', 'dig', 'fly', 'colossal-ram', 'overload-ray']) {
+    assert.doesNotMatch(describeMove(shipped[id]), /not in battle yet/, id);
+  }
+});
+
+test('battle.protectRepeatChancePercent must be a whole number from 0 to 100', () => {
+  const withRepeat = (value) => {
+    const raw = readFixtureRaw();
+    if (value === undefined) delete raw.settings.battle.protectRepeatChancePercent;
+    else raw.settings.battle.protectRepeatChancePercent = value;
+    return validate(raw);
+  };
+  for (const ok of [0, 33, 100]) assert.deepEqual(withRepeat(ok), [], String(ok));
+  for (const bad of [undefined, -1, 101, 33.5, '33', null]) {
+    const errors = withRepeat(bad);
+    assert.equal(errors.length, 1, `${bad}: ${errors.join('\n')}`);
+    assert.match(errors[0], /^settings\.json: battle\.protectRepeatChancePercent is .+, but it must be a whole number from 0 to 100 \(/);
+  }
+  assert.match(withRepeat(undefined)[0], /is missing/);
+  assert.equal(loadTestData().settings.battle.protectRepeatChancePercent, 33);
 });

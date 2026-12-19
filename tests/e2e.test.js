@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readRaw } from './helpers.js';
 import { buildData, STATS } from '../public/js/data.js';
 import { generateDraft, dailySeed } from '../public/js/draft.js';
-import { createBattle, runTurn, forceSwitch, activeOf, living, calcDamage, usableMoves } from '../public/js/engine.js';
+import { createBattle, runTurn, forceSwitch, activeOf, living, calcDamage, usableMoves, lockedAction } from '../public/js/engine.js';
 import { chooseAction, chooseSwitch } from '../public/js/ai.js';
 import { makeRng, hashString } from '../public/js/rng.js';
 
@@ -24,8 +24,11 @@ const TURN_LIMIT = 500;
 const PLAYED_EVENTS = new Set(['msg', 'hp', 'status', 'faint', 'switch', 'anim', 'stages', 'move', 'fallback']);
 // Event types the engine emits that act() in public/js/app.js deliberately has no branch for:
 // the end of the battle is read from state.phase/state.winner rather than from 'over'.
+// The timing-move events (ticket #11: 'protect', 'blocked', 'charge', 'recharge') are each
+// followed by a 'msg' that tells the player what happened, so the log needs no extra code;
+// move them to PLAYED_EVENTS if act() gains a branch for them.
 // Anything else is unknown and fails.
-const UNPLAYED_EVENTS = new Set(['over']);
+const UNPLAYED_EVENTS = new Set(['over', 'protect', 'blocked', 'charge', 'recharge']);
 
 const SEEDS = [
   0, 1, 2, 3, 7, 42, 99, 123, 777, 1000, 2024, 4242, 31337, 65535, 99991,
@@ -65,6 +68,9 @@ function bestDamageMove(state) {
 }
 
 function playerAction(state, policy, rng) {
+  // A creature that must recharge or finish a two-turn move has only one allowed action.
+  const locked = lockedAction(state, 'player');
+  if (locked) return locked;
   const bench = living(state, 'player').filter((i) => i !== state.sides.player.active);
   if (bench.length && rng.chance(8)) return { type: 'switch', index: rng.pick(bench) };
   // Like the move buttons in app.js: only moves with PP left; the fallback attack once all are empty.
