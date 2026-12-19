@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFixtureRaw } from './helpers.js';
 import { buildData } from '../public/js/data.js';
-import { createBattle, runTurn, forceSwitch, activeOf, lockedAction } from '../public/js/engine.js';
+import { createBattle, runTurn, forceSwitch, activeOf, lockedAction, calcDamage } from '../public/js/engine.js';
 import { chooseAction, chooseSwitch } from '../public/js/ai.js';
 import { makeRng } from '../public/js/rng.js';
 
@@ -16,15 +16,17 @@ const TEST_MOVES = [
   { id: 'test-last-soar',  name: 'Test Last Soar',  type: 'normal', category: 'physical', power: 90,  accuracy: 100,  pp: 1,  effects: [{ type: 'twoTurn' }] },
   { id: 'test-blast',      name: 'Test Blast',      type: 'normal', category: 'special',  power: 150, accuracy: 100,  pp: 5,  effects: [{ type: 'recharge' }] },
   { id: 'test-wild-blast', name: 'Test Wild Blast', type: 'normal', category: 'special',  power: 150, accuracy: 1,    pp: 5,  effects: [{ type: 'recharge' }] },
+  { id: 'test-flinch',     name: 'Test Flinch',     type: 'normal', category: 'physical', power: 10,  accuracy: null, pp: 10, effects: [{ type: 'flinch' }] },
   { id: 'test-lull',       name: 'Test Lull',       type: 'normal', category: 'status',   power: 0,   accuracy: null, pp: 10, effects: [{ type: 'status', status: 'sleep' }] },
 ];
 
-// The fixture data plus the test moves, run through the real validator. `battle` overrides
-// battle settings and `foe` replaces the champion's team.
-function setup({ battle = {}, foe } = {}) {
+// The fixture data plus the test moves, run through the real validator. `battle` and `ai`
+// override those settings and `foe` replaces the champion's team.
+function setup({ battle = {}, ai = {}, foe } = {}) {
   const raw = readFixtureRaw();
   raw.moves.moves.push(...TEST_MOVES);
   Object.assign(raw.settings.battle, battle);
+  Object.assign(raw.settings.ai, ai);
   if (foe) raw.champion.team = foe;
   return buildData(raw);
 }
@@ -355,4 +357,123 @@ test('battles with timing moves replay exactly for a seed', () => {
     for (const t of ['protect', 'blocked', 'charge', 'recharge']) if (a.log.includes(`"t":"${t}"`)) kinds.add(t);
   }
   assert.deepEqual([...kinds].sort(), ['blocked', 'charge', 'protect', 'recharge'], 'every timing event happened');
+});
+
+// The strike turn of a charged move, interrupted. Duoduck charges on turn 1 while the foe idles
+// (its slot 0); `between` may change the state before turn 2, when the foe uses its slot 1.
+// Checks the charge is cancelled and returns the strike-turn events.
+function interruptedStrike({ battle, foeCreature, foeMove, seed, between = () => {} }) {
+  const d = setup({ battle, foe: [{ creature: foeCreature, moves: ['mimic-dance', foeMove] }] });
+  const state = createBattle(d, [{ creature: 'duoduck', moves: ['test-soar', 'bonk'] }], seed);
+  runTurn(state, move(0), move(0));
+  assert.equal(activeOf(state, 'player').charging, 0);
+  between(state);
+  const foeHp = activeOf(state, 'foe').hp;
+  const events = runTurn(state, lockedAction(state, 'player'), move(1));
+  const me = activeOf(state, 'player');
+  assert.equal(me.charging, null, 'the charge is cancelled');
+  assert.equal(lockedAction(state, 'player'), null);
+  assert.equal(me.pp[0], 4, 'the PP spent on the charge turn is not given back');
+  assert.ok(!msgs(events).includes('Your Duoduck used Test Soar!'), 'the move does not strike');
+  assert.equal(activeOf(state, 'foe').hp, foeHp);
+  return events;
+}
+
+test('paralysis cancels a charge on the strike turn', () => {
+  // A 100% skip chance makes the lost turn certain.
+  const events = interruptedStrike({
+    battle: { paralysisSkipChancePercent: 100 }, foeCreature: 'cragmaw', foeMove: 'shell-up', seed: 81,
+    between: (state) => { activeOf(state, 'player').status = 'paralysis'; },
+  });
+  assert.ok(msgs(events).includes("Your Duoduck is paralysed! It can't move!"));
+});
+
+test('flinching cancels a charge on the strike turn', () => {
+  // Sparkit is faster than Duoduck, and Test Flinch always makes the foe flinch.
+  const events = interruptedStrike({ foeCreature: 'sparkit', foeMove: 'test-flinch', seed: 82 });
+  assert.ok(msgs(events).includes("Your Duoduck flinched and couldn't move!"));
+});
+
+test('Protect blocks the strike turn of a two-turn move', () => {
+  const d = setup({ foe: [{ creature: 'cragmaw', moves: ['mimic-dance', 'test-guard'] }] });
+  const state = createBattle(d, [{ creature: 'duoduck', moves: ['test-soar', 'bonk'] }], 83);
+  runTurn(state, move(0), move(0));
+  const foe = activeOf(state, 'foe');
+  const events = runTurn(state, lockedAction(state, 'player'), move(1));
+  assert.deepEqual(msgs(events), ["The foe's Cragmaw used Test Guard!", "The foe's Cragmaw protected itself!", 'Your Duoduck used Test Soar!', "The foe's Cragmaw protected itself!"]);
+  assert.deepEqual(ofType(events, 'blocked'), [{ t: 'blocked', side: 'foe', idx: 0 }]);
+  assert.equal(foe.hp, foe.maxHp);
+  assert.equal(activeOf(state, 'player').charging, null, 'the charge is used up');
+  assert.equal(activeOf(state, 'player').pp[0], 4);
+  assert.equal(lockedAction(state, 'player'), null);
+});
+
+test('a recharge move that knocks out the foe still costs the next turn against the replacement', () => {
+  const d = setup({ foe: [{ creature: 'copyclay', moves: ['mimic-dance'] }, { creature: 'cragmaw', moves: ['grit-lob'] }] });
+  const state = createBattle(d, [{ creature: 'sparkit', moves: ['test-blast', 'volt-pulse'] }], 84);
+  let events = runTurn(state, move(0), move(0), chooseSwitch);
+  assert.ok(msgs(events).includes("The foe's Copyclay fainted!"));
+  assert.equal(state.sides.foe.active, 1, 'the replacement is in');
+  assert.deepEqual(lockedAction(state, 'player'), { type: 'recharge' });
+  const me = activeOf(state, 'player');
+  const hp = me.hp;
+  events = runTurn(state, { type: 'recharge' }, move(0), chooseSwitch);
+  assert.deepEqual(msgs(events).slice(0, 2), ['Your Sparkit must recharge!', "The foe's Cragmaw used Grit Lob!"]);
+  assert.ok(me.hp < hp, 'the replacement gets a free hit');
+  assert.equal(activeOf(state, 'foe').hp, activeOf(state, 'foe').maxHp);
+});
+
+// AI weights from settings.json "ai". Each test changes one weight and shows the champion's
+// choice follows it; the other weights keep their shipped values.
+test('the recharge penalty (rechargeScoreFactor) applies only when the hit will not knock the foe out', () => {
+  // Duoduck: Test Blast (150, recharge) or Bonk (40). Both normal, against Cragmaw.
+  const d = setup({ ai: { rechargeScoreFactor: 0.2 }, foe: [{ creature: 'duoduck', moves: ['test-blast', 'bonk'] }] });
+  for (let seed = 0; seed < 20; seed++) {
+    const state = createBattle(d, [{ creature: 'cragmaw', moves: ['mimic-dance'] }], 90 + seed);
+    const me = activeOf(state, 'foe'), target = activeOf(state, 'player');
+    const blast = calcDamage(state, me, target, d.moveById['test-blast'], { crit: false, roll: 0.92 }).damage;
+    const bonk = calcDamage(state, me, target, d.moveById['bonk'], { crit: false, roll: 0.92 }).damage;
+    assert.ok(blast * 0.2 < bonk * 0.9 && bonk < blast);
+    // Full HP: the blast would not knock out, so its score is cut to a fifth and Bonk wins.
+    assert.deepEqual(chooseAction(state, 'foe'), move(1), `seed ${seed}: full HP`);
+    // HP between the two hits: only the blast knocks out, so it is not penalised.
+    target.hp = Math.floor((blast + bonk) / 2);
+    assert.deepEqual(chooseAction(state, 'foe'), move(0), `seed ${seed}: the blast knocks out`);
+  }
+  // With 1 the lost turn is ignored and the bigger hit wins at full HP.
+  const free = setup({ ai: { rechargeScoreFactor: 1 }, foe: [{ creature: 'duoduck', moves: ['test-blast', 'bonk'] }] });
+  assert.deepEqual(chooseAction(createBattle(free, [{ creature: 'cragmaw', moves: ['mimic-dance'] }], 90), 'foe'), move(0));
+});
+
+test('twoTurnScoreFactor sets how much the AI values a two-turn move', () => {
+  // Test Soar (90 power, 90% accuracy, two turns) against Bonk (40).
+  const pick = (twoTurnScoreFactor, seed) => {
+    const d = setup({ ai: { twoTurnScoreFactor }, foe: [{ creature: 'duoduck', moves: ['test-soar', 'bonk'] }] });
+    return chooseAction(createBattle(d, [{ creature: 'cragmaw', moves: ['mimic-dance'] }], seed), 'foe');
+  };
+  for (let seed = 0; seed < 20; seed++) {
+    assert.deepEqual(pick(1, seed), move(0), `seed ${seed}: valued like a normal attack`);
+    assert.deepEqual(pick(0.25, seed), move(1), `seed ${seed}: worth less than Bonk`);
+  }
+});
+
+test('protectBaseScore and protectVsChargeScore set when the AI Protects', () => {
+  const pick = (ai, charging, seed) => {
+    const d = setup({ ai, foe: [{ creature: 'cragmaw', moves: ['mimic-dance', 'test-guard', 'grit-lob'] }] });
+    const state = createBattle(d, [{ creature: 'duoduck', moves: ['test-soar'] }], seed);
+    if (charging) activeOf(state, 'player').charging = 0;
+    return chooseAction(state, 'foe');
+  };
+  for (let seed = 0; seed < 20; seed++) {
+    // A base score of 0 makes Protect worth no more than doing nothing (the first slot wins ties);
+    // above 0 it beats doing nothing but not an attack.
+    const d = setup({ ai: { protectBaseScore: 0 }, foe: [{ creature: 'cragmaw', moves: ['mimic-dance', 'test-guard'] }] });
+    assert.deepEqual(chooseAction(createBattle(d, [{ creature: 'duoduck', moves: ['bonk'] }], seed), 'foe'), move(0), `seed ${seed}`);
+    const e = setup({ ai: { protectBaseScore: 0.05 }, foe: [{ creature: 'cragmaw', moves: ['mimic-dance', 'test-guard'] }] });
+    assert.deepEqual(chooseAction(createBattle(e, [{ creature: 'duoduck', moves: ['bonk'] }], seed), 'foe'), move(1), `seed ${seed}`);
+    assert.deepEqual(pick({}, false, seed), move(2), `seed ${seed}: attacks when nothing is coming`);
+    // Against a charged hit: Protect with the shipped 0.6, attack with 0.
+    assert.deepEqual(pick({}, true, seed), move(1), `seed ${seed}: protects against the charged hit`);
+    assert.deepEqual(pick({ protectVsChargeScore: 0 }, true, seed), move(2), `seed ${seed}: 0 never protects for it`);
+  }
 });

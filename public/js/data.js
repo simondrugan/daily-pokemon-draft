@@ -153,6 +153,7 @@ export function validate(raw) {
         if (!Number.isInteger(e.stages) || e.stages === 0) errors.push(`${at} stage effect needs a non-zero whole number of stages`);
       }
       if (['recoil', 'drain', 'heal'].includes(e.type) && !(e.percent > 0)) errors.push(`${at} ${e.type} effect needs a percent`);
+      errors.push(...validateTimingEffect(at, m, e));
     }
   }
 
@@ -208,11 +209,26 @@ export function validate(raw) {
   return errors;
 }
 
+// Protect, two-turn and recharge effects (ticket #11) always happen, and only fit some moves.
+function validateTimingEffect(at, m, e) {
+  if (!['protect', 'twoTurn', 'recharge'].includes(e.type)) return [];
+  const errors = [];
+  if ('chance' in e) errors.push(`${at} ${e.type} effect cannot have a "chance": it always happens, so remove "chance"`);
+  if (e.type === 'protect' && m.category !== 'status') errors.push(`${at} has a protect effect, so its category must be "status" (Protect is not an attack)`);
+  if (e.type !== 'protect' && m.category === 'status') errors.push(`${at} has a ${e.type} effect, so it must be an attack ("physical" or "special"), not "status"`);
+  return errors;
+}
+
 // The "ai" section of settings.json: how readily the champion switches out of a bad matchup.
 const AI_FIELDS = {
   switchEagerness: { check: (v) => v >= 0 && v <= 100, need: 'a percent from 0 to 100 (0 turns switching off)' },
   switchMinMargin: { check: (v) => v >= 0, need: 'a number of 0 or more' },
   switchCooldownTurns: { check: (v) => Number.isInteger(v) && v >= 0, need: 'a whole number of turns, 0 or more' },
+  // How the champion values timing moves (ticket #11).
+  twoTurnScoreFactor: { check: (v) => v >= 0 && v <= 1, need: 'a number from 0 to 1 (how much a two-turn move is worth next to an attack that hits at once; 0.5 is half)' },
+  rechargeScoreFactor: { check: (v) => v >= 0 && v <= 1, need: 'a number from 0 to 1 (how much a move that needs a recharge turn is worth when it will not knock the foe out; 1 ignores the lost turn)' },
+  protectVsChargeScore: { check: (v) => v >= 0, need: 'a number of 0 or more (how much the champion wants to Protect when your creature is about to strike with a charged move, as a share of its max HP)' },
+  protectBaseScore: { check: (v) => v >= 0, need: 'a number of 0 or more (how much the champion wants to Protect at other times, as a share of its max HP; 0 means only when it has nothing better)' },
 };
 
 function validateAi(ai) {

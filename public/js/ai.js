@@ -38,22 +38,26 @@ function scoreMove(state, side, move) {
 }
 
 // Adjusts a move's score for timing effects (ticket #11). Draws no random numbers.
-// - twoTurn: the hit lands a turn late, so it is worth about half.
-// - recharge: losing the next turn costs a lot, unless the hit knocks the foe out.
-// - protect: a small score, a large one when the foe is charging a two-turn move (it blocks
-//   the hit), and nothing right after a Protect that worked (a repeat is likely to fail).
+// The weights are in settings.json "ai":
+// - twoTurn: the hit lands a turn late, so its score is multiplied by twoTurnScoreFactor.
+// - recharge: losing the next turn costs a lot, so the score is multiplied by
+//   rechargeScoreFactor, unless the hit knocks the foe out.
+// - protect: protectBaseScore (a share of the foe's max HP), protectVsChargeScore when the foe
+//   is charging a two-turn move (it blocks the hit), and nothing right after a Protect that
+//   worked (a repeat is likely to fail).
 function timingScore(state, side, move, score) {
+  const ai = state.data.settings.ai;
   const me = state.sides[side].team[state.sides[side].active];
   const foe = state.sides[other(side)].team[state.sides[other(side)].active];
   const has = (type) => (move.effects || []).some((e) => e.type === type);
-  if (has('twoTurn')) score *= 0.5;
+  if (has('twoTurn')) score *= ai.twoTurnScoreFactor;
   if (has('recharge') && isAttack(move)) {
     const { damage } = calcDamage(state, me, foe, move, { crit: false, roll: 0.92 });
-    if (damage < foe.hp) score *= 0.55;
+    if (damage < foe.hp) score *= ai.rechargeScoreFactor;
   }
   if (has('protect')) {
     if (me.protectStreak > 0) return 0;
-    score += foe.charging != null ? foe.maxHp * 0.6 : foe.maxHp * 0.05;
+    score += foe.maxHp * (foe.charging != null ? ai.protectVsChargeScore : ai.protectBaseScore);
   }
   return score;
 }
