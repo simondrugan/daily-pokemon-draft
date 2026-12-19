@@ -1,7 +1,7 @@
 // User interface: home, draft, battle and result screens.
 import { loadData, effectiveness, describeMove, isAttack, STATS } from './data.js';
 import { generateDraft, dailySeed, todayString, teamCoverage, defensiveProfile } from './draft.js';
-import { createBattle, runTurn, forceSwitch, activeOf, living, outOfMoves, fallbackMove } from './engine.js';
+import { createBattle, runTurn, forceSwitch, activeOf, living, outOfMoves, fallbackMove, lockedAction } from './engine.js';
 import { chooseAction, chooseSwitch } from './ai.js';
 import { iconHTML } from './sprite.js';
 import { hashString } from './rng.js';
@@ -391,7 +391,7 @@ function refreshField(newSprites = false) {
     const sp = $('.f-sprite', el);
     if (newSprites || sp.dataset.id !== f.id) {
       sp.dataset.id = f.id;
-      sp.classList.remove('desperate'); // a new creature never inherits the previous one's flash
+      sp.classList.remove(...FLASHES); // a new creature never inherits the previous one's flash
       sp.innerHTML = iconHTML(c, 120);
     }
     sp.classList.toggle('fainted', hp <= 0);
@@ -470,6 +470,31 @@ function renderControls() {
     if (!forced) $('#back').onclick = () => { app.showSwitch = false; renderControls(); };
     return;
   }
+  // A creature that must recharge or finish a two-turn move has exactly one action this turn
+  // (the engine refuses any other), so the move choices give way to a single button and
+  // Switch is disabled. Read after playback has finished, so app.battle matches what was shown.
+  const locked = lockedAction(b, 'player');
+  if (locked) {
+    const m = locked.type === 'move' ? data.moveById[me.moves[locked.index]] : null;
+    const label = m ? `Continue: ${m.name}` : 'Recharging…';
+    // PP from the played-back view, like the move buttons. The second turn uses no PP, so it
+    // may read 0 here and still strike.
+    const pv = app.view.player;
+    const note = m
+      ? `${m.name} will strike this turn · ${ppHTML(pv.pp[pv.active][locked.index], pv.team[pv.active].maxPp[locked.index])}`
+      : `${me.name} must rest this turn`;
+    el.innerHTML = `<button class="primary locked-btn" id="locked" aria-describedby="locked-note">
+      <b>${label}</b> <small id="locked-note">${note}</small></button>
+      <button id="switch" disabled title="${me.name} can't switch out this turn">Switch creature</button>`;
+    const btn = $('#locked');
+    btn.onclick = () => takeTurn(locked);
+    // The button the player pressed was replaced during playback; if focus was in the controls,
+    // put it on the one action left so keyboard players can keep going with Enter or Space.
+    if (app.focusControls) btn.focus();
+    app.focusControls = false;
+    return;
+  }
+  app.focusControls = false;
   // PP shown is the played-back view's, which matches the engine once playback has finished.
   const pv = app.view.player;
   const ppLeft = pv.pp[pv.active];
@@ -507,18 +532,22 @@ function takeTurn(action) {
 // One-shot red glow on a sprite (CSS keyframes on the inner .sprite, so it doesn't fight the
 // 'lunge' animation on .f-sprite). The class is removed when the glow ends, with a timer as backup
 // in case animationend never fires (hidden tab, reduced motion).
-function flashDesperate(sp) {
+// The same one-shot pattern is used for the timing-move cues: 'shielded' (protect, blocked)
+// and 'charging' (first turn of a two-turn move).
+const FLASHES = ['desperate', 'shielded', 'charging'];
+function flashSprite(sp, cls) {
   if (!sp) return;
-  clearTimeout(sp.desperateTimer);
-  sp.classList.remove('desperate');
+  clearTimeout(sp.flashTimer);
+  sp.classList.remove(...FLASHES);
   void sp.offsetWidth;
-  sp.classList.add('desperate');
-  const done = () => { clearTimeout(sp.desperateTimer); sp.classList.remove('desperate'); };
+  sp.classList.add(cls);
+  const done = () => { clearTimeout(sp.flashTimer); sp.classList.remove(cls); };
   // Only the inner .sprite runs this animation, so its animationend can't be the lunge's.
   const img = $('.sprite', sp);
   if (img) img.addEventListener('animationend', done, { once: true });
-  sp.desperateTimer = setTimeout(done, 1000);
+  sp.flashTimer = setTimeout(done, 1000);
 }
+const flashDesperate = (sp) => flashSprite(sp, 'desperate');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const speedMs = () => SPEEDS.find((s) => s.id === app.speed).ms;
@@ -526,6 +555,8 @@ const speedMs = () => SPEEDS.find((s) => s.id === app.speed).ms;
 async function act(fn) {
   if (app.busy) return;
   app.busy = true;
+  const ctl = $('#controls');
+  app.focusControls = !!(ctl && ctl.contains(document.activeElement));
   renderControls();
   const events = fn();
   // Save today's result as soon as the engine decides the battle, before playback,
@@ -557,6 +588,12 @@ async function act(fn) {
       // The fallback attack uses no PP and is not one of the creature's moves, so there is nothing
       // to record. Flash the attacker red once; the 'anim' event that follows plays the usual lunge.
       flashDesperate($(`#f-${e.side} .f-sprite`));
+    } else if (e.t === 'protect' || e.t === 'blocked') {
+      // A short blue glow on the protected creature; the 'msg' that follows says what happened.
+      if (ms) flashSprite($(`#f-${e.side} .f-sprite`), 'shielded');
+    } else if (e.t === 'charge') {
+      // A short yellow glow on the creature gathering power; its 'msg' names the move.
+      if (ms) flashSprite($(`#f-${e.side} .f-sprite`), 'charging');
     } else if (e.t === 'switch') {
       // A chosen switch carries `from`; show the withdrawal before the "sent out" message.
       // Names never change in battle, so reading them from the final state is safe.

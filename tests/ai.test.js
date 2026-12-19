@@ -228,12 +228,12 @@ test('an ai section that is not a section says what it must hold', () => {
   for (const value of [[], 5, null, 'eager']) {
     const errors = aiErrors((s) => (s.ai = value));
     assert.equal(errors.length, 1, JSON.stringify(value));
-    assert.equal(errors[0], `settings.json: "ai" is ${JSON.stringify(value)}, but it must be a section in { } with switchEagerness, switchMinMargin, switchCooldownTurns`);
+    assert.equal(errors[0], `settings.json: "ai" is ${JSON.stringify(value)}, but it must be a section in { } with switchEagerness, switchMinMargin, switchCooldownTurns, twoTurnScoreFactor, rechargeScoreFactor, protectVsChargeScore, protectBaseScore`);
   }
 });
 
 test('each ai field is required', () => {
-  for (const field of ['switchEagerness', 'switchMinMargin', 'switchCooldownTurns']) {
+  for (const field of ['switchEagerness', 'switchMinMargin', 'switchCooldownTurns', 'twoTurnScoreFactor', 'rechargeScoreFactor', 'protectVsChargeScore', 'protectBaseScore']) {
     const errors = aiErrors((s) => delete s.ai[field]);
     assert.deepEqual(errors.length, 1, field);
     assert.match(errors[0], new RegExp(`ai\\.${field} is missing`));

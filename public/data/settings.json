@@ -22,12 +22,17 @@
     "sleepMaxTurns": 3,
     "fallbackPower": 40,
     "fallbackSelfDamagePercent": 25,
-    "fallbackName": "Desperate Strike"
+    "fallbackName": "Desperate Strike",
+    "protectRepeatChancePercent": 33
   },
   "ai": {
     "switchEagerness": 60,
     "switchMinMargin": 1,
-    "switchCooldownTurns": 2
+    "switchCooldownTurns": 2,
+    "twoTurnScoreFactor": 0.5,
+    "rechargeScoreFactor": 0.55,
+    "protectVsChargeScore": 0.6,
+    "protectBaseScore": 0.05
   },
   "statusImmunity": {
     "burn": ["fire"],

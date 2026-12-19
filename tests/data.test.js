@@ -148,7 +148,8 @@ test('every fixture move can be described, and unsupported effects are flagged b
     assert.equal(typeof text, 'string');
     assert.ok(!text.includes('undefined'), `${m.id}: "${text}"`);
   }
-  assert.equal(describeMove(data.moveById['fog-veil']), 'Special effect (not in battle yet)');
+  // Fog Veil's protect runs in battle (ticket #11); its evasion raise does not yet.
+  assert.equal(describeMove(data.moveById['fog-veil']), 'Shields the user this turn; less likely to work if used in a row. Special effect (not in battle yet)');
   assert.equal(describeMove(data.moveById['rime-spray']), 'Special effect (not in battle yet)');
   assert.equal(describeMove(data.moveById['cinder-flick']), '10% chance to burn the foe');
   assert.equal(describeMove(data.moveById['mimic-dance']), '');
@@ -205,4 +206,88 @@ test('the shipped moves all have a valid pp and the shipped settings have all fa
   assert.ok(raw.settings.battle.fallbackPower > 0);
   assert.ok(raw.settings.battle.fallbackSelfDamagePercent >= 0 && raw.settings.battle.fallbackSelfDamagePercent <= 100);
   assert.doesNotThrow(() => loadTestData());
+});
+
+test('protect, twoTurn and recharge are supported in battle and described in plain words (#11)', () => {
+  for (const type of ['protect', 'twoTurn', 'recharge']) {
+    assert.ok(!UNSUPPORTED.effects.includes(type), type);
+    assert.equal(isSupportedEffect({ type }), true, type);
+  }
+  const status = { category: 'status', power: 0 };
+  const attack = { category: 'physical', power: 90 };
+  assert.equal(describeMove({ ...status, effects: [{ type: 'protect' }] }), 'Shields the user this turn; less likely to work if used in a row');
+  assert.equal(describeMove({ ...attack, effects: [{ type: 'twoTurn' }] }), 'Charges on the first turn, strikes on the second');
+  assert.equal(describeMove({ ...attack, effects: [{ type: 'recharge' }] }), 'User must rest next turn');
+  // Shipped moves that only have these effects no longer say "not in battle yet".
+  const shipped = loadTestData().moveById;
+  for (const id of ['protect', 'detect', 'dig', 'fly', 'colossal-ram', 'overload-ray']) {
+    assert.doesNotMatch(describeMove(shipped[id]), /not in battle yet/, id);
+  }
+});
+
+test('battle.protectRepeatChancePercent must be a whole number from 0 to 100', () => {
+  const withRepeat = (value) => {
+    const raw = readFixtureRaw();
+    if (value === undefined) delete raw.settings.battle.protectRepeatChancePercent;
+    else raw.settings.battle.protectRepeatChancePercent = value;
+    return validate(raw);
+  };
+  for (const ok of [0, 33, 100]) assert.deepEqual(withRepeat(ok), [], String(ok));
+  for (const bad of [undefined, -1, 101, 33.5, '33', null]) {
+    const errors = withRepeat(bad);
+    assert.equal(errors.length, 1, `${bad}: ${errors.join('\n')}`);
+    assert.match(errors[0], /^settings\.json: battle\.protectRepeatChancePercent is .+, but it must be a whole number from 0 to 100 \(/);
+  }
+  assert.match(withRepeat(undefined)[0], /is missing/);
+  assert.equal(loadTestData().settings.battle.protectRepeatChancePercent, 33);
+});
+
+test('protect, twoTurn and recharge effects are checked against the move they are on', () => {
+  assert.deepEqual(validate(readRaw()), [], 'the shipped moves.json passes');
+  const withMove = (move) => {
+    const raw = readFixtureRaw();
+    raw.moves.moves.push({ id: 'probe', name: 'Probe', type: 'normal', power: 80, accuracy: 100, pp: 10, ...move });
+    return validate(raw);
+  };
+  // Valid combinations.
+  assert.deepEqual(withMove({ category: 'status', power: 0, accuracy: null, effects: [{ type: 'protect' }] }), []);
+  assert.deepEqual(withMove({ category: 'physical', effects: [{ type: 'twoTurn' }] }), []);
+  assert.deepEqual(withMove({ category: 'special', effects: [{ type: 'recharge' }] }), []);
+  // A chance on any of them.
+  for (const [category, type] of [['status', 'protect'], ['physical', 'twoTurn'], ['special', 'recharge']]) {
+    assert.deepEqual(withMove({ category, effects: [{ type, chance: 50 }] }),
+      [`moves.json: move "probe" ${type} effect cannot have a "chance": it always happens, so remove "chance"`]);
+  }
+  // Protect on an attack.
+  assert.deepEqual(withMove({ category: 'physical', effects: [{ type: 'protect' }] }),
+    ['moves.json: move "probe" has a protect effect, so its category must be "status" (Protect is not an attack)']);
+  // Two-turn or recharge on a status move.
+  for (const type of ['twoTurn', 'recharge']) {
+    assert.deepEqual(withMove({ category: 'status', power: 0, effects: [{ type }] }),
+      [`moves.json: move "probe" has a ${type} effect, so it must be an attack ("physical" or "special"), not "status"`]);
+  }
+});
+
+test('the AI weights for timing moves must be numbers in range, with a plain error', () => {
+  const withAi = (field, value) => {
+    const raw = readFixtureRaw();
+    raw.settings.ai[field] = value;
+    return validate(raw);
+  };
+  const cases = {
+    twoTurnScoreFactor: { ok: [0, 0.5, 1], bad: [-0.1, 1.5, '0.5', null], need: 'a number from 0 to 1' },
+    rechargeScoreFactor: { ok: [0, 0.55, 1], bad: [-1, 2, '1', null], need: 'a number from 0 to 1' },
+    protectVsChargeScore: { ok: [0, 0.6, 3], bad: [-0.6, 'high', null], need: 'a number of 0 or more' },
+    protectBaseScore: { ok: [0, 0.05, 1], bad: [-0.05, '0.05', null], need: 'a number of 0 or more' },
+  };
+  for (const [field, { ok, bad, need }] of Object.entries(cases)) {
+    for (const v of ok) assert.deepEqual(withAi(field, v), [], `${field} = ${v}`);
+    for (const v of bad) {
+      const errors = withAi(field, v);
+      assert.equal(errors.length, 1, `${field} = ${v}`);
+      assert.ok(errors[0].startsWith(`settings.json: ai.${field} is ${JSON.stringify(v)}, but it must be ${need} (`), errors[0]);
+    }
+  }
+  const shipped = loadTestData().settings.ai;
+  assert.deepEqual([shipped.twoTurnScoreFactor, shipped.rechargeScoreFactor, shipped.protectVsChargeScore, shipped.protectBaseScore], [0.5, 0.55, 0.6, 0.05]);
 });

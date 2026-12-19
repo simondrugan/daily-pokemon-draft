@@ -33,6 +33,13 @@ export function makeFighter(data, slot, mult = 1) {
     sleepTurns: 0,
     stages: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
     flinched: false,
+    // Timing moves (ticket #11). protected: shielded by Protect for the rest of this turn.
+    // protectStreak: Protects in a row that worked. charging: the move slot being charged by a
+    // two-turn move, or null. mustRecharge: true when the next turn is lost to recharging.
+    protected: false,
+    protectStreak: 0,
+    charging: null,
+    mustRecharge: false,
   };
 }
 
@@ -109,6 +116,7 @@ function checkFaint(state, side, events) {
   if (f.hp > 0 || f.faintLogged) return;
   f.faintLogged = true;
   f.status = null;
+  clearTiming(f);
   events.push({ t: 'faint', side, idx: state.sides[side].active });
   events.push({ t: 'msg', text: `${label(state, side)} fainted!` });
   if (!living(state, side).length && !state.winner) {
@@ -155,11 +163,84 @@ function doSwitch(state, side, idx, events) {
   const from = s.active;
   const old = s.team[from];
   old.stages = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+  clearTiming(old);
   s.active = idx;
   s.activeSince = state.turn;
   const f = s.team[idx];
   events.push(old.hp > 0 ? { t: 'switch', side, idx, from } : { t: 'switch', side, idx });
   events.push({ t: 'msg', text: side === 'foe' ? `${s.name} sent out ${f.name}!` : `Go, ${f.name}!` });
+}
+
+// ---------- Timing moves: Protect, two-turn moves and recharge moves (ticket #11) ----------
+
+const hasEffect = (move, type) => !!move && (move.effects || []).some((e) => e.type === type);
+
+// Forgets any charge, recharge or Protect streak (on faint and when the creature leaves battle).
+function clearTiming(f) {
+  f.protected = false;
+  f.protectStreak = 0;
+  f.charging = null;
+  f.mustRecharge = false;
+}
+
+// The action a side has to take this turn, or null if it may choose freely:
+// { type: 'recharge' } after a recharge move hit, or { type: 'move', index } for the second turn
+// of a two-turn move.
+export function lockedAction(state, side) {
+  const f = activeOf(state, side);
+  if (!f || f.hp <= 0) return null;
+  if (f.mustRecharge) return { type: 'recharge' };
+  if (f.charging != null) return { type: 'move', index: f.charging };
+  return null;
+}
+
+// Protect: fails if the foe has already moved this turn. Used again right after it worked, it
+// works with chance (protectRepeatChancePercent / 100) ^ (Protects in a row that worked). The
+// random number is drawn only for such a repeat.
+function tryProtect(state, side, events, movedSecond) {
+  const f = activeOf(state, side);
+  let works = !movedSecond;
+  if (works && f.protectStreak > 0) {
+    const pct = state.data.settings.battle.protectRepeatChancePercent;
+    works = state.rng.next() < Math.pow(pct / 100, f.protectStreak);
+  }
+  if (!works) {
+    f.protectStreak = 0;
+    events.push({ t: 'msg', text: 'But it failed!' });
+    return;
+  }
+  f.protected = true;
+  f.protectStreak++;
+  events.push({ t: 'protect', side, idx: state.sides[side].active });
+  events.push({ t: 'msg', text: `${label(state, side)} protected itself!` });
+}
+
+// True (and says so) when the target side is shielded by Protect this turn.
+function blockedByProtect(state, targetSide, events) {
+  if (!activeOf(state, targetSide).protected) return false;
+  events.push({ t: 'blocked', side: targetSide, idx: state.sides[targetSide].active });
+  events.push({ t: 'msg', text: `${label(state, targetSide)} protected itself!` });
+  return true;
+}
+
+// First turn of a two-turn move: costs 1 PP, deals nothing and draws no random numbers.
+function startCharge(state, side, move, slot, events) {
+  const f = activeOf(state, side);
+  f.pp[slot]--;
+  f.charging = slot;
+  const idx = state.sides[side].active;
+  events.push({ t: 'move', side, idx, move: move.id, slot, pp: f.pp[slot] });
+  events.push({ t: 'msg', text: `${label(state, side)} used ${move.name}!` });
+  events.push({ t: 'charge', side, idx, move: move.id, slot });
+  events.push({ t: 'msg', text: `${label(state, side)} is gathering power!` });
+}
+
+// The turn after a recharge move hit: the creature does nothing.
+function doRecharge(state, side, events) {
+  const f = activeOf(state, side);
+  f.mustRecharge = false;
+  events.push({ t: 'recharge', side, idx: state.sides[side].active });
+  events.push({ t: 'msg', text: `${label(state, side)} must recharge!` });
 }
 
 // The fallback attack, used when every move is out of PP: always hits, then hurts the user.
@@ -174,6 +255,7 @@ function doFallback(state, side, move, events) {
     events.push({ t: 'msg', text: 'But there was no target!' });
     return;
   }
+  if (blockedByProtect(state, foeSide, events)) return;
   const { damage, crit } = calcDamage(state, me, foe, move);
   events.push({ t: 'anim', side, kind: 'attack' });
   setHp(state, foeSide, events, foe.hp - damage);
@@ -188,7 +270,8 @@ function doFallback(state, side, move, events) {
 }
 
 // slot is the move's index in the creature's move list, or null for the fallback attack.
-function doMove(state, side, move, slot, events, movedFirst) {
+// movedSecond is true when the other side has already moved this turn.
+function doMove(state, side, move, slot, events, movedFirst, movedSecond) {
   const b = state.data.settings.battle;
   const foeSide = other(side);
   const me = activeOf(state, side);
@@ -198,6 +281,7 @@ function doMove(state, side, move, slot, events, movedFirst) {
   if (me.status === 'sleep') {
     if (me.sleepTurns > 0) {
       me.sleepTurns--;
+      me.charging = null; // a lost turn cancels a two-turn move's charge
       events.push({ t: 'msg', text: `${label(state, side)} is fast asleep.` });
       return;
     }
@@ -206,10 +290,12 @@ function doMove(state, side, move, slot, events, movedFirst) {
     events.push({ t: 'msg', text: `${label(state, side)} woke up!` });
   }
   if (me.flinched) {
+    me.charging = null;
     events.push({ t: 'msg', text: `${label(state, side)} flinched and couldn't move!` });
     return;
   }
   if (me.status === 'paralysis' && state.rng.chance(b.paralysisSkipChancePercent)) {
+    me.charging = null;
     events.push({ t: 'msg', text: `${label(state, side)} is paralysed! It can't move!` });
     return;
   }
@@ -218,9 +304,16 @@ function doMove(state, side, move, slot, events, movedFirst) {
     doFallback(state, side, move, events);
     return;
   }
+  // A two-turn move charges on its first turn. Its second turn costs no PP.
+  const striking = me.charging === slot;
+  if (!striking && hasEffect(move, 'twoTurn')) {
+    startCharge(state, side, move, slot, events);
+    return;
+  }
+  me.charging = null;
   // The move is now used (it counts even if it then misses or fails), so it costs 1 PP.
   // Draws no random numbers.
-  me.pp[slot]--;
+  if (!striking) me.pp[slot]--;
   events.push({ t: 'move', side, idx: state.sides[side].active, move: move.id, slot, pp: me.pp[slot] });
   events.push({ t: 'msg', text: `${label(state, side)} used ${move.name}!` });
   // Effects that are not supported yet (see UNSUPPORTED in data.js) are skipped entirely.
@@ -236,6 +329,7 @@ function doMove(state, side, move, slot, events, movedFirst) {
     events.push({ t: 'msg', text: 'But there was no target!' });
     return;
   }
+  if (needsTarget && blockedByProtect(state, foeSide, events)) return;
   if (move.accuracy != null && !state.rng.chance(move.accuracy)) {
     events.push({ t: 'msg', text: 'It missed!' });
     return;
@@ -281,7 +375,10 @@ function doMove(state, side, move, slot, events, movedFirst) {
         events.push({ t: 'msg', text: `${label(state, side)} recovered health!` });
       }
     } else if (e.type === 'flinch' && movedFirst && foe.hp > 0) foe.flinched = true;
+    else if (e.type === 'protect') tryProtect(state, side, events, movedSecond);
   }
+  // The move hit, so a recharge move costs the user its next turn.
+  if (hasEffect(move, 'recharge')) me.mustRecharge = true;
 
   checkFaint(state, foeSide, events);
   checkFaint(state, side, events);
@@ -292,6 +389,14 @@ function checkAction(state, side, a) {
   const s = state.sides[side];
   const f = activeOf(state, side);
   if (!a) throw new Error('Missing action');
+  const locked = lockedAction(state, side);
+  if (locked) {
+    if (a.type === locked.type && a.index === locked.index) return; // the locked move costs no PP
+    throw new Error(locked.type === 'recharge'
+      ? `${f.name} must recharge this turn, so it cannot do anything else`
+      : `${f.name} is charging ${state.data.moveById[f.moves[locked.index]].name}, so it must use that move this turn`);
+  }
+  if (a.type === 'recharge') throw new Error(`${f.name} has nothing to recharge from`);
   if (a.type === 'switch') {
     const target = s.team[a.index];
     if (!target || target.hp <= 0 || a.index === s.active) throw new Error('Invalid switch');
@@ -306,8 +411,10 @@ function checkAction(state, side, a) {
   }
 }
 
-// Runs one full turn. Each action is { type: 'move', index }, { type: 'switch', index } or
-// { type: 'fallback' } (only allowed when every move of the active creature is out of PP).
+// Runs one full turn. Each action is { type: 'move', index }, { type: 'switch', index },
+// { type: 'fallback' } (only allowed when every move of the active creature is out of PP) or
+// { type: 'recharge' } (only, and then required, when lockedAction says so). While a side is
+// locked (see lockedAction) its action must be exactly the locked one.
 // pickFoeSwitch(state) chooses the foe's replacement when its creature faints.
 export function runTurn(state, playerAction, foeAction, pickFoeSwitch) {
   if (state.phase !== 'choose') throw new Error(`Cannot take a turn during phase "${state.phase}"`);
@@ -316,11 +423,17 @@ export function runTurn(state, playerAction, foeAction, pickFoeSwitch) {
   // Both actions are checked before anything changes, so a refused action leaves the battle as it was.
   for (const side of ['player', 'foe']) checkAction(state, side, actions[side]);
   state.turn++;
-  for (const side of ['player', 'foe']) activeOf(state, side).flinched = false;
+  for (const side of ['player', 'foe']) {
+    activeOf(state, side).flinched = false;
+    activeOf(state, side).protected = false;
+  }
 
   for (const side of ['player', 'foe']) {
     const a = actions[side];
     if (a.type === 'switch') doSwitch(state, side, a.index, events);
+  }
+  for (const side of ['player', 'foe']) {
+    if (actions[side].type === 'recharge') doRecharge(state, side, events);
   }
 
   const movers = ['player', 'foe']
@@ -334,7 +447,8 @@ export function runTurn(state, playerAction, foeAction, pickFoeSwitch) {
     })
     .sort((a, b) => b.priority - a.priority || b.speed - a.speed || b.tie - a.tie);
 
-  movers.forEach((m, i) => doMove(state, m.side, m.move, m.slot, events, i === 0 && movers.length > 1));
+  movers.forEach((m, i) => doMove(state, m.side, m.move, m.slot, events, i === 0 && movers.length > 1, i > 0));
+  endProtectStreaks(state);
 
   // End-of-turn damage from burn and poison.
   const b = state.data.settings.battle;
@@ -359,6 +473,15 @@ export function runTurn(state, playerAction, foeAction, pickFoeSwitch) {
   }
   if (state.phase === 'over') events.push({ t: 'over', winner: state.winner });
   return events;
+}
+
+// A Protect streak only lasts while Protect keeps working: any turn without a working Protect
+// (another move, a miss, a lost turn, a recharge) ends it.
+function endProtectStreaks(state) {
+  for (const side of ['player', 'foe']) {
+    const f = activeOf(state, side);
+    if (!f.protected) f.protectStreak = 0;
+  }
 }
 
 // Used when the player's creature has fainted and they must send in another.

@@ -1,5 +1,5 @@
 // Decision making for the computer-controlled side.
-import { calcDamage, other, living, outOfMoves, turnsActive } from './engine.js';
+import { calcDamage, other, living, outOfMoves, turnsActive, lockedAction } from './engine.js';
 import { effectiveness, isAttack, supportedEffects } from './data.js';
 
 function scoreMove(state, side, move) {
@@ -33,6 +33,31 @@ function scoreMove(state, side, move) {
     if (e.type === 'heal') {
       if (me.hp < me.maxHp * 0.45) score += me.maxHp * 0.45;
     }
+  }
+  return timingScore(state, side, move, score);
+}
+
+// Adjusts a move's score for timing effects (ticket #11). Draws no random numbers.
+// The weights are in settings.json "ai":
+// - twoTurn: the hit lands a turn late, so its score is multiplied by twoTurnScoreFactor.
+// - recharge: losing the next turn costs a lot, so the score is multiplied by
+//   rechargeScoreFactor, unless the hit knocks the foe out.
+// - protect: protectBaseScore (a share of the foe's max HP), protectVsChargeScore when the foe
+//   is charging a two-turn move (it blocks the hit), and nothing right after a Protect that
+//   worked (a repeat is likely to fail).
+function timingScore(state, side, move, score) {
+  const ai = state.data.settings.ai;
+  const me = state.sides[side].team[state.sides[side].active];
+  const foe = state.sides[other(side)].team[state.sides[other(side)].active];
+  const has = (type) => (move.effects || []).some((e) => e.type === type);
+  if (has('twoTurn')) score *= ai.twoTurnScoreFactor;
+  if (has('recharge') && isAttack(move)) {
+    const { damage } = calcDamage(state, me, foe, move, { crit: false, roll: 0.92 });
+    if (damage < foe.hp) score *= ai.rechargeScoreFactor;
+  }
+  if (has('protect')) {
+    if (me.protectStreak > 0) return 0;
+    score += foe.maxHp * (foe.charging != null ? ai.protectVsChargeScore : ai.protectBaseScore);
   }
   return score;
 }
@@ -80,6 +105,9 @@ function chooseVoluntarySwitch(state, side) {
 }
 
 export function chooseAction(state, side = 'foe') {
+  // A side that must recharge or finish a two-turn move has no choice (and draws no random numbers).
+  const locked = lockedAction(state, side);
+  if (locked) return locked;
   if (side === 'foe') {
     const index = chooseVoluntarySwitch(state, side);
     if (index >= 0) return { type: 'switch', index };
